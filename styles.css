@@ -4196,7 +4196,7 @@ body.invite-page.app-ready .container {
 #submitButton:focus { outline: 3px solid #d8bf7e; outline-offset: 3px; }
 .media-advice-transferred-field { animation: mediaAdviceTransferField 700ms ease-out; }
 @keyframes mediaAdviceTransferField {
-  from { border-color: #d6b25e; box-shadow: 0 0 0 2px rgba(214, 178, 94, .25); }
+  0%, 20% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
 }
 @media (min-width: 481px) {
   .media-advice-dialog .media-advice-service-select { display: grid; grid-template-columns: 46px minmax(0, 1fr); width: 100%; text-align: left; }
@@ -4228,7 +4228,7 @@ body.invite-page.app-ready .container {
   .media-advice-dialog .media-advice-service-select { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .media-advice-transferred-field { animation: none; border-color: #d6b25e; box-shadow: 0 0 0 2px rgba(214, 178, 94, .18); }
+  .media-advice-transferred-field { animation: none; border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
   .media-advice-chat .mykola-bubble, .media-advice-chat .user-bubble { animation: none; }
   .media-advice-chat .mykola-typing-dot { animation: none; opacity: .7; }
 }

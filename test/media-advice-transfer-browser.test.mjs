@@ -51,7 +51,8 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const state = { discoveries: 0, applyChecks: 0, mode: 'allow', pending: [], remote: [],
         before: { recommended_medium: options.medium ?? '', purchase_url: options.url ?? '' },
         rows: options.rows ?? [row()] };
-      const context = await browser.newContext({ viewport: { width, height: width <= 480 ? 812 : 900 },
+      const context = await browser.newContext({ viewport: { width, height: options.height ?? (width <= 480 ? 812 : 900) },
+        isMobile: !!options.isMobile, hasTouch: !!options.isMobile,
         reducedMotion: options.reducedMotion ?? 'no-preference', serviceWorkers: 'block' });
       t.after(async () => { state.pending.splice(0).forEach(resolve => resolve()); await context.close(); });
       await context.addInitScript(() => {
@@ -98,6 +99,16 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         } else startEditMovie('authored-list');
       }, { film, options: { add: !!options.add, medium: options.medium, url: options.url, status: options.status } });
       await page.evaluate(() => prepareMediaAdviceAccess({ force: true }));
+      if (options.entryAtTop) await page.evaluate(() => {
+        // Authored long content represents an ordinary populated movie grid.
+        // It permits the user to open advice with the entry near the top.
+        const spacer = document.createElement('div'); spacer.style.height = '1500px'; spacer.setAttribute('aria-hidden', 'true');
+        mainView.append(spacer);
+        document.getElementById('mediaAdviceEntry').scrollIntoView({ block: 'start', behavior: 'instant' });
+      });
+      if (options.entryAtTop) state.beforeOpening = await page.evaluate(() => ['recommended_medium', 'purchase_url'].map(id => {
+        const rect = document.getElementById(id).getBoundingClientRect(); return { id, top: rect.top, bottom: rect.bottom };
+      }));
       await page.locator('#mediaAdviceEntry').click();
       await page.getByRole('button', { name: 'Обрати', exact: true }).waitFor();
       return { page, state };
@@ -140,15 +151,47 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await page.clock.install({ time: now });
       await page.clock.pauseAt(now + 100);
     }
-    async function transferWithoutReplacement(page) {
+    async function beginAccent(page) {
+      // The normal accent intentionally starts after two paint frames. Move
+      // the paused browser clock to that actual start, then measure 700ms.
+      for (let elapsed = 0; elapsed <= 50; elapsed++) {
+        if (await accents(page).count() || await page.locator('#mediaAdviceTransferStatus').textContent()) return;
+        await page.clock.runFor(1);
+      }
+      assert.fail('accent or immediate no-op/reduced-motion hint should begin within two frames');
+    }
+    async function transferWithoutReplacement(page, { advanceFrames = true } = {}) {
       await choose(page).evaluate(button => button.click());
       await eventually(page, () => !mediaAdviceController.dialog.open, 'authorized transfer should return to the local form');
+      if (advanceFrames) await beginAccent(page);
     }
     async function localOnly(page, state, expectedURL = href) {
       assert.equal(await page.locator('#purchase_url').inputValue(), expectedURL);
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0, 'feedback never performs Save');
       assert.equal(state.discoveries, 1, 'feedback never repeats discovery');
       assert.deepEqual(state.remote, []);
+    }
+    async function watchLateSaveFocus(page) {
+      await page.evaluate(() => {
+        window.authoredLateSaveFocusCalls = 0;
+        const nativeFocus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (...args) {
+          if (this.id === 'submitButton') authoredLateSaveFocusCalls++;
+          return nativeFocus.apply(this, args);
+        };
+      });
+    }
+    async function focusSnapshot(page) {
+      return page.evaluate(() => {
+        const active = document.activeElement;
+        return { id: active.id, visible: active.getClientRects().length > 0 && getComputedStyle(active).visibility !== 'hidden' };
+      });
+    }
+    async function assertNoLateSaveFocus(page, previous) {
+      assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0, 'cleanup never attempts to focus Save, even while it is hidden');
+      const next = await page.evaluate(() => ({ id: document.activeElement.id, body: document.activeElement === document.body }));
+      if (previous.visible) assert.equal(next.id, previous.id);
+      else assert.ok(next.id === previous.id || next.body, 'a hidden focused child may be blurred natively to BODY');
     }
     async function returned(page, state, medium, url, { unchanged = false, add = false } = {}) {
       await page.waitForFunction(() => !mediaAdviceController.dialog.open);
@@ -159,6 +202,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const notice = page.locator('#mediaAdviceTransferStatus');
       const output = { recommended_medium: medium, purchase_url: url };
       const changed = Object.keys(output).filter(field => output[field] !== state.before[field]).sort();
+      if (changed.length) await page.waitForFunction(() => !!document.querySelector('.media-advice-transferred-field'));
       assert.deepEqual(await highlightedFields(page), changed, 'only fields whose local values actually changed receive the accent');
       await feedbackStructure(page);
       await page.waitForFunction(() => document.activeElement === document.getElementById('submitButton'));
@@ -229,7 +273,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const outputURL = scenario.clear ? '' : scenario.retained ? oldHref : scenario.second ? secondHref : href;
       await returned(page, state, 'Apple TV / iTunes', outputURL, scenario);
       if (scenario.name === 'replace both fields' && process.env.M4_SCREENSHOT_DIR) {
-        await page.locator('#movieForm').screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-returned-form-${width}.png`, animations: 'disabled' });
+        await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-returned-form-${width}.png`, animations: 'disabled' });
       }
       if (scenario.status) assert.deepEqual(await page.evaluate(() => [document.getElementById('status').value, document.getElementById('owned_medium').value]), ['watched', 'Blu-ray']);
       if (scenario.retained) assert.ok((await page.locator('#mediaAdviceTransferStatus').innerText()).includes('посилання'));
@@ -324,7 +368,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.notEqual(accentStyle.animation, 'none');
       assert.equal(accentStyle.duration, '0.7s');
       await page.clock.runFor(350);
-      if (process.env.M4_SCREENSHOT_DIR) await page.locator('#movieForm').screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-gold-accent-${width}.png` });
+      if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-gold-accent-${width}.png` });
       await page.clock.runFor(349);
       assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
       assert.equal(await page.evaluate(() => authoredFeedbackWrites.length), 0);
@@ -345,7 +389,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       if (movement.focus[0].visible) assert.equal(movement.scrolls.length, 0, 'already visible Save/hint preserves the viewport');
       if (width === 1280) assert.equal(movement.focus[0].visible, true, 'desktop control explicitly exercises the already-visible case');
       for (const call of movement.scrolls) assert.deepEqual(call.options, { block: 'nearest', behavior: 'instant' });
-      if (process.env.M4_SCREENSHOT_DIR) await page.locator('#movieForm').screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-compact-hint-${width}.png` });
+      if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-compact-hint-${width}.png` });
       await page.clock.runFor(60000);
       assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(), /перенесено/);
       assert.equal(await page.evaluate(() => authoredFeedbackWrites.length), 1, 'persistent hint is not reannounced by another nonempty update');
@@ -429,6 +473,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const { page, state } = await setup(t, 375);
       await pauseClock(page); await transferWithoutReplacement(page);
       await page.clock.runFor(200);
+      await watchLateSaveFocus(page);
       await page.evaluate(({ change, oldHref }) => {
         if (change === 'close-form') document.getElementById('cancelEditButton').click();
         if (change === 'direct-hide') formPanel.style.display = 'none';
@@ -441,13 +486,109 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           const input = document.getElementById('purchase_url'); input.value = oldHref; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
         }
       }, { change, oldHref });
-      const previousFocus = await page.evaluate(() => document.activeElement.id);
+      const previousFocus = await focusSnapshot(page);
       await page.clock.runFor(1000);
       assert.deepEqual(await highlightedFields(page), []);
       assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
-      assert.equal(await page.evaluate(() => document.activeElement.id), previousFocus);
+      await assertNoLateSaveFocus(page, previousFocus);
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       assert.equal(state.discoveries, 1);
       assert.deepEqual(state.remote, []);
+    });
+
+    for (const [width, height, isMobile] of [[375, 812, true], [420, 912, true], [1280, 900, false]]) {
+      for (const motion of ['no-preference', 'reduce']) await t.test(`offscreen changed fields revealed before accent / ${width}px / ${motion}`, async t => {
+        const { page, state } = await setup(t, width, { height, isMobile, entryAtTop: true, reducedMotion: motion });
+        assert.ok(state.beforeOpening.every(field => field.bottom < 0), 'authored long-page control starts with both targets above the viewport');
+        await pauseClock(page);
+        await page.evaluate(() => {
+          window.authoredRevealCalls = [];
+          const nativeBy = window.scrollBy, nativeIntoView = Element.prototype.scrollIntoView;
+          window.scrollBy = function (...args) {
+            authoredRevealCalls.push({ kind: 'scrollBy', args }); return nativeBy.apply(this, args);
+          };
+          Element.prototype.scrollIntoView = function (options) {
+            if (['recommended_medium', 'purchase_url', 'submitButton', 'mediaAdviceTransferStatus'].includes(this.id)) {
+              authoredRevealCalls.push({ kind: 'scrollIntoView', id: this.id, options });
+            }
+            return nativeIntoView.call(this, options);
+          };
+        });
+        await transferWithoutReplacement(page, { advanceFrames: false });
+        const geometry = await page.evaluate(() => {
+          const viewport = visualViewport, top = viewport?.offsetTop ?? 0, bottom = top + (viewport?.height ?? innerHeight);
+          return ['recommended_medium', 'purchase_url'].map(id => {
+            const rect = document.getElementById(id).getBoundingClientRect(); return { id, top: rect.top, bottom: rect.bottom, viewportTop: top, viewportBottom: bottom };
+          });
+        });
+        // Read geometry BEFORE any screenshot. A locator screenshot used to
+        // scroll the form and conceal this regression in the earlier suite.
+        for (const rect of geometry) assert.ok(rect.top >= rect.viewportTop && rect.bottom <= rect.viewportBottom,
+          `${rect.id} is onscreen before its accent begins`);
+        if (motion === 'no-preference') {
+          assert.deepEqual(await highlightedFields(page), [], 'restored form receives a paint before animation starts');
+          assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+          await beginAccent(page);
+          assert.notEqual(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        } else assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        assert.deepEqual(await highlightedFields(page), ['purchase_url', 'recommended_medium']);
+        if (motion === 'no-preference') {
+          const animationFacts = await accents(page).evaluateAll(fields => fields.map(field => {
+            const animations = field.getAnimations().filter(animation => animation.animationName === 'mediaAdviceTransferField');
+            if (animations.length !== 1) throw Error('Expected exactly one actual transfer CSSAnimation');
+            const animation = animations[0], duration = animation.effect.getTiming().duration;
+            const heldFrames = animation.effect.getKeyframes().filter(frame => [0, 0.2].includes(frame.computedOffset)).map(frame => ({
+              offset: frame.computedOffset,
+              colors: ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'].map(property => frame[property] ?? frame.borderColor)
+            }));
+            // Playwright's JS clock does not control the compositor's CSS
+            // timeline. Inspect the real keyframes, then hold that existing
+            // animation at 100ms; host load must not select a later fade phase.
+            animation.pause(); animation.currentTime = 100;
+            return { duration, heldFrames };
+          }));
+          for (const animation of animationFacts) assert.deepEqual(animation, { duration: 700, heldFrames: [0, 0.2].map(offset => ({
+            offset, colors: Array(4).fill('rgb(214, 178, 94)')
+          })) }, 'actual applied CSS keyframes retain gold through the initial 20%');
+        }
+        await page.clock.runFor(100);
+        const colors = await accents(page).evaluateAll(fields => fields.map(field => getComputedStyle(field).borderColor));
+        assert.deepEqual(colors, ['rgb(214, 178, 94)', 'rgb(214, 178, 94)'], 'gold remains visible during the initial held phase');
+        assert.equal(await page.evaluate(() => authoredRevealCalls.length), 1, 'one minimal initial reveal covers the fields and future Save hint');
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-visible-accent-${width}-${motion}-${motion === 'no-preference' ? 'controlled-phase100' : 'static'}.png` });
+        await page.clock.runFor(600);
+        assert.deepEqual(await highlightedFields(page), []);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        await feedbackVisible(page);
+        assert.equal(await page.evaluate(() => authoredRevealCalls.length), 1, 'completion does not scroll again when the anticipated Save hint fits');
+        await localOnly(page, state);
+      });
+    }
+
+    for (const action of ['pointerdown', 'focusin', 'close-form', 'group', 'reopen-advice', 'target-edit']) await t.test(`pending paint frames are guarded on ${action}`, async t => {
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true });
+      await pauseClock(page);
+      await transferWithoutReplacement(page, { advanceFrames: false });
+      assert.deepEqual(await highlightedFields(page), [], 'the pending accent has not started before two paint frames');
+      await watchLateSaveFocus(page);
+      await page.evaluate(({ action, oldHref }) => {
+        if (action === 'pointerdown') document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        if (action === 'focusin') document.getElementById('added_by').focus();
+        if (action === 'close-form') document.getElementById('cancelEditButton').click();
+        if (action === 'group') { currentGroupId = 'different-group'; mediaAdviceController.refresh(); }
+        if (action === 'reopen-advice') document.getElementById('mediaAdviceEntry').click();
+        if (action === 'target-edit') {
+          const input = document.getElementById('purchase_url'); input.value = oldHref; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
+        }
+      }, { action, oldHref });
+      const focus = await focusSnapshot(page), scroll = await page.evaluate(() => scrollY);
+      await page.clock.runFor(1000);
+      assert.deepEqual(await highlightedFields(page), []);
+      await assertNoLateSaveFocus(page, focus);
+      assert.equal(await page.evaluate(() => scrollY), scroll, 'pending paint callbacks never add a late scroll');
+      if (['pointerdown', 'focusin'].includes(action)) assert.match(await page.locator('#mediaAdviceTransferStatus').textContent(), /перенесено/);
+      else assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+      assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
+      assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
     });
   });
