@@ -1,28 +1,232 @@
 # M4 runtime separation and pilot inventory
 
-Current cleanup state: [local pilot retirement](#local-pilot-retirement--2026-11-09).
+Current layout: [rule ownership](#media-advice-rule-ownership--2026-11-11), after
+the [browser-source move](#browser-source-layout--2026-11-11).
+Local study/diagnostic tools use the
+[current operator layout](#current-operator-scope--2026-11-14).
+Build and recovery tests use the [current test layout](#current-test-layout--2026-11-14).
+The completed pilot cleanup is recorded at
+[local pilot retirement](#local-pilot-retirement--2026-11-09).
 Stage 1–2.3 inventories and launch commands below are historical checkpoints,
 not instructions for running the retired demo in the current checkout.
 
-## Current operator scope — 2026-11-10
+## Media-advice rule ownership — 2026-11-11
 
-At verified develop `890f3a9ada0bedcfc91898d7832fa6fa9ea4cfc5`, `scripts/`
-contains **two build tools and fourteen operator files**, not a current
-release-validation suite. The retained Windows credential/IPC tools are not
-the retired Windows/LAN demo launcher. Recovery tooling lives separately in
-`supabase/operations/`; the older structure table's broad “recovery workflows”
-label for `scripts/` does not relocate or replace that recovery chain.
+This follow-up starts from develop
+`a060cf6f9e2022fbdd5635623432b3684c1632a7` after the browser-source move. It
+separates the ten formerly flat `shared/*.mjs` modules by their **actual runtime
+consumers**. Pure code is not necessarily shared browser/server code. No public
+API, identity condition, source/URL rule, result order, access rule or request
+budget is intentionally changed.
+
+| Module | Canonical owner | Current production consumers; reason |
+| --- | --- | --- |
+| `media-link-policy.mjs` | `shared/media-advice/` | Browser controller/presentation/link choices and server discovery composition; the same observed-URL classification |
+| `media-advice-diagnostics.mjs` | `shared/media-advice/` | Browser report and server resolver/card reader; the same bounded labels/allowlists |
+| `director-profile-diagnostics.mjs` | `shared/media-advice/` | Browser report and server resolver; the same safe profile-diagnostic projection |
+| `media-search-relevance-diagnostic.mjs` | `shared/media-advice/` | Browser report and server resolver; bounded search observations, not film identity proof |
+| `director-alias-crosswalk.mjs` | `netlify/lib/media-advice/identity/` | Server service/card reader; reviewed person aliases, not a browser registry |
+| `film-identity-context.mjs` | `netlify/lib/media-advice/identity/` | Server service; projects validated TMDb context, not identity proof by itself |
+| `film-release-year.mjs` | `netlify/lib/media-advice/identity/` | Server resolver/card reader; bounded initial-release evidence and year crosswalk |
+| `kinobaza-movie-identity.mjs` | `netlify/lib/media-advice/identity/` | Server card reader; owned Movie.sameAs interpretation, not remote JSON-LD discovery |
+| `terminal-roman-title.mjs` | `netlify/lib/media-advice/identity/` | Server card reader; narrow terminal title-spelling comparison, not general identity proof |
+| `ukrainian-g-title.mjs` | `netlify/lib/media-advice/identity/` | Server card reader; narrow Ukrainian title-spelling comparison, not person proof |
+
+All ten modules have product regression consumers. The controlled diagnostic,
+Fockers, practical-series and predicted-controls tools also consume the relevant
+person/context or safe diagnostic helpers; their current imports and reviewed
+source guards follow the actual owners. Historical operators/parity loaders
+still read their pinned old Git paths and bodies. A test or operator consumer
+does not make a server helper part of the browser closure.
+
+The two focused directories express ownership within existing shared/server
+boundaries, not new packages, transport layers or copies of the implementation:
+
+```text
+src/media-advice/<browser modules> ─┐
+                                  ├─ shared/media-advice/<four URL/diagnostic rules>
+netlify/lib/<server modules> ──────┘
+              └─ media-advice/identity/<six server identity helpers>
+
+publication: six canonical browser modules + four canonical shared rules
+             six old /assets/*.mjs forwarders + four old /shared/*.mjs forwarders
+             unchanged artwork/site resources; no server identity implementation
+```
+
+Publication admits the exact four shared-rule files, not the entire `shared/`
+tree. Four generated flat `/shared/<name>.mjs` ESM forwarders re-export the new
+canonical shared rules, alongside the six existing generated asset forwarders.
+They support delayed imports from already-open browser documents without
+retaining a second source implementation. No wrapper or public URL is retained
+for the six server-only identity helpers: they were outside the verified browser
+closure. Static unavailability is an ownership boundary, not a substitute for
+server authorization or evidence that disclosed code was a secret.
+
+New code/tests use canonical paths; wrappers belong to generated `.site-dist`,
+not source imports. Forwarding/canonical bindings should be identical for newly
+loaded modules; an already-evaluated old namespace intentionally remains old.
+The retained-document compatibility scenarios cover the v1.4.0 asset URLs and
+the #245 `src/media-advice/` bodies that still import old flat shared URLs.
+This does not promise compatibility with arbitrary future deploys/APIs, atomic
+replacement across arbitrary cached versions, general HTTP/CDN cache behavior
+or full-app Save after a live Netlify switch.
+The required checks are the actual browser/server import closure (including
+transitive/dynamic imports), path-only frozen parity, old-URL retained-document
+scenarios, exact link selection/preview/transfer, strict publication exclusions
+and repeated-build cleanup. Commands/results and skipped or unavailable cases
+belong in the PR report; this inventory does not assert a test, live source,
+database or deployment PASS.
+
+The current `test/media-advice-layout-browser.test.mjs` requires **both** frozen
+Git inputs: released v1.4.0 `15e29db04cf536c707a7d7dfba713affd57cac2c` for
+frontend path-only parity/old asset bodies, and post-#245
+`a060cf6f9e2022fbdd5635623432b3684c1632a7` for all ten rule bodies and the
+retained source-module cohort with old flat shared imports. Rule-body parity
+normalizes checkout line endings only; frontend parity additionally reverses
+the reviewed import-path relocations. Missing either object fails with its
+explicit fetch command; no
+automatic fetch, silent skip or current implementation substitute is used.
+See the [README prerequisites](../README.md#build-and-test-commands) for the
+repeatable Git/Node and optional browser invocation.
+
+The preceding layout's six browser modules, public resource URLs and filenames
+remain. Its dated description below correctly records that it did not yet move
+`shared/`; this follow-up supersedes that ownership, not its evidence. Older
+stage diagrams/counts, release archives and historical Git SHA/path references
+are preserved unchanged. Physical-media work remains separately deferred.
+
+### Forwarder retirement plan — 2026-11-14
+
+Keep the six generated `/assets/media-advice*.mjs` and four flat
+`/shared/<name>.mjs` forwarders for 1.4.1 compatibility. Propose their removal in
+a **separate cleanup PR no earlier than 30 days after the actual production
+deploy of 1.4.1**; record that deploy's commit and timestamp, not a merge or
+Preview date. Before removal:
+
+- Recheck current static, dynamic and transitive imports, preloads, build rules,
+  tests and documentation; preserve intentional historical Git-path references.
+- Assess the risk to old open tabs and cached HTML/module bodies, including
+  retained-document tests without the forwarders and any remaining evidence gaps.
+
+Thirty days is a minimum review gate, **not proof that old tabs are gone** or
+that cached modules have expired. Retain the forwarders if the assessed risk is
+not acceptable. This plan introduces no automatic expiry or runtime change.
+
+## Browser source layout — 2026-11-11
+
+This layout-only follow-up starts from develop `15e29db`. It moves the six
+canonical browser media-advice modules from `assets/` to `src/media-advice/`:
+
+| Module | Owner / purpose |
+| --- | --- |
+| `media-advice.mjs` | Browser dialog/controller and exact selected-address preview/transfer |
+| `media-advice-entry-access.mjs` | Early, session-scoped capability preparation and invalidation |
+| `media-advice-presentation.mjs` | Pure service, offer and source-language presentation |
+| `media-advice-link-choices.mjs` | Navigation-equivalence grouping and original link selection |
+| `media-advice-icons.mjs` | Local service-icon warming, load state and bounded fallback |
+| `media-advice-report.mjs` | Protected, allowlisted diagnostics and source details |
+
+`src/media-advice/` is one focused browser-source directory, not a new runtime
+layer or package. It distinguishes executable application code from artwork
+without moving `app.js`, `shared/`, server libraries or unrelated product code.
+Sibling module names and exports stay the same; imports of shared policies now
+resolve two levels upward. Existing image, icon, GIF and TMDb attribution URLs
+remain under `/assets/`.
+
+```text
+app.js
+├─ src/media-advice/media-advice-entry-access.mjs
+└─ src/media-advice/media-advice.mjs
+   ├─ sibling presentation / link-choices / icons / report modules
+   └─ shared policies via ../../shared/
+
+build-site.mjs → .site-dist/src/media-advice/<six canonical modules>
+              → .site-dist/assets/<six legacy ESM forwarders>
+              → unchanged /assets/ artwork, /shared/ and site resources
+```
+
+The publication builder admits the **six explicit module paths**, not every
+present or future file under `src/`. The old `/assets/media-advice*.mjs` URLs
+are generated ESM forwarders to those canonical modules so an already-open page
+can still resolve a delayed old import after the new publication. They preserve
+exports without copying implementation bodies. They are not source-controlled
+compatibility implementations or an alternative import path for new code.
+Static inspection should use the built `.site-dist`, as in the README; a raw
+checkout is not the generated public compatibility surface.
+
+This compatibility scope does **not** promise atomic replacement of arbitrary
+cached old code or prove every browser/CDN version combination. The review must
+check the built old-URL import graph, forwarding/canonical binding identity, unchanged
+canonical behavior, selected-link/preview/exact transfer and resource URLs,
+alongside runtime/fixture/history boundaries and repeated publication cleanup.
+Passing a static build alone is not evidence of those browser scenarios or live
+source access; actual commands, results and unavailable cases belong in this
+change's PR report. No new live-source, database, deployment or release outcome
+is asserted by this layout record.
+
+`test/media-advice-layout-browser.test.mjs` pins its path-only comparison and
+authored retained-document source to v1.4.0 commit
+`15e29db04cf536c707a7d7dfba713affd57cac2c`. A shallow checkout must explicitly
+fetch that object if absent; the failure names the command, without skipping,
+fetching automatically or comparing current code against itself. Cached browser
+module-map retention is distinct from general HTTP/CDN cache validation, and an
+already evaluated old module intentionally remains its own old namespace.
+
+Earlier diagrams, resource counts and `assets/media-advice*.mjs` source paths
+below describe their pinned cleanup stages. They are preserved as historical
+evidence, not silently rewritten to make an old Git tree resemble this layout.
+The dated path references in the M4 runbook and release archives likewise
+retain their original meaning. Current source consumers use `src/media-advice/`;
+historical comparisons continue to read their exact old Git paths and bodies.
+
+## Current operator scope — 2026-11-14
+
+This layout follow-up starts from develop
+`d7c98664ad5b3a975b47cca237ba9e30b865e0ee`. The 2026-11-10 scope review at
+`890f3a9ada0bedcfc91898d7832fa6fa9ea4cfc5` recorded **two build tools and
+fourteen operator files** in `scripts/`. The same fourteen files now live under
+`scripts/media-advice-diagnostics/`: **ten `.mjs` and four `.ps1` files**.
+Only `build-site.mjs` and `stamp-media-advice-build.mjs` remain directly under
+`scripts/`. This separates publication tools from local investigations without
+renaming files, adding a package or changing the studies into release validators.
+
+There are no wrappers at the former `scripts/m4-*` paths. Current invocations
+from the repository root use `scripts/media-advice-diagnostics/<same basename>`;
+the linked files below are canonical. Repository-root discovery accounts for
+the extra directory level, while reviewed-checkout/ExpectedCommit fences and
+tracked-source checks follow the moved files. Explicit modes, credential input,
+local IPC, refusal behavior and safe-output boundaries remain in force.
+
+[`test/m4-diagnostics-layout.test.mjs`](../test/m4-diagnostics-layout.test.mjs)
+compares all fourteen file bodies against the fixed pre-move develop object
+`d7c98664ad5b3a975b47cca237ba9e30b865e0ee`, allowing only reviewed import,
+repository-root and tracked-source path changes plus line-ending normalization.
+It checks the canonical location, absence of old-path wrappers and unchanged
+root build tools. Authored guards cover nine importable Node tools, the tenth
+tool's CLI-only explicit-live-inspection refusal and mocked wrong-commit/dirty
+source rejection at the relocated repository root before input, credentials,
+output or HTTP. These are local layout/guard checks, not live study results.
+The [README command and fixed-history prerequisite](../README.md#build-and-test-commands)
+provide the explicit fetch instruction; missing history fails without an
+automatic fetch, skip or current-body substitute.
+
+The retained Windows credential/IPC tools are not the retired Windows/LAN demo
+launcher. Recovery tooling lives separately in `supabase/operations/`; the older
+structure table's broad “recovery workflows” label for `scripts/` does not relocate
+or replace that recovery chain. The stage inventories and dated commands below
+retain their original paths, commits, manifest hashes and results; they describe
+their historical trees. Use this section for the current operator locations.
 
 | Retained files | Purpose and present limitation |
 | --- | --- |
 | [`build-site.mjs`](../scripts/build-site.mjs), [`stamp-media-advice-build.mjs`](../scripts/stamp-media-advice-build.mjs) | Current publication build and develop-only attestation. These write generated output/stamp files; they are not read-only diagnostic commands. |
-| [`m4-control-credentials.mjs`](../scripts/m4-control-credentials.mjs), [`m4-url-diagnostics.mjs`](../scripts/m4-url-diagnostics.mjs) | Shared memory-only credential and sanitized address-analysis helpers used by controlled studies and their authored tests; not release validators themselves. |
-| [`m4-control-password-prompt.ps1`](../scripts/m4-control-password-prompt.ps1), [`m4-read-control-result.ps1`](../scripts/m4-read-control-result.ps1), [`m4-practical-session.ps1`](../scripts/m4-practical-session.ps1), [`m4-practical-request.ps1`](../scripts/m4-practical-request.ps1) | Explicit operator entrypoints, hidden credential input and local IPC/result handling. Preserve reviewed-checkout/ExpectedCommit fences and credential lifecycle; a working IPC test is not evidence of live source or server authorization behavior. |
-| [`m4-control-diagnostic.mjs`](../scripts/m4-control-diagnostic.mjs), [`m4-director-person-diagnostic.mjs`](../scripts/m4-director-person-diagnostic.mjs) | Fixed-film source/address and director-profile investigations. Their selected examples/projections are study-specific, not replacements for runtime identity gates or a general release checklist. |
-| [`m4-fockers-control.mjs`](../scripts/m4-fockers-control.mjs) | Historical cap10/cap12 studies, including the eight-film cap12 series and in-memory cap10 replay. The cap12 series omits `tmdb-providers` and `motn-title`, so its local maximum is ten source attempts, not an attested server cap12 ledger session. Its report explicitly says `serverLedgerCapAttested: false`. |
-| [`m4-practical-series.mjs`](../scripts/m4-practical-series.mjs) | Historical practical series: even the mode named `production-beta` passes `sourceCap: 10`. The name does not make this a validator for the current cap14/global-access release. |
-| [`m4-cascade-comparison.mjs`](../scripts/m4-cascade-comparison.mjs), [`m4-predicted-controls.mjs`](../scripts/m4-predicted-controls.mjs) | Historical Git-pinned comparisons and sanitized study replay/control. Preserve original commits, historical `research` paths, manifest hashes and reviewed-source fences; these paths refer to Git objects, not a missing current demo dependency. |
-| [`m4-pilot-page-inspection.mjs`](../scripts/m4-pilot-page-inspection.mjs), [`m4-profile-markup-inspection.mjs`](../scripts/m4-profile-markup-inspection.mjs) | Explicit bounded page/profile investigation tools. The first is a fixed three-card pilot inspector; the second inspects one profile's markup. Neither proves current end-to-end release readiness. |
+| [`m4-control-credentials.mjs`](../scripts/media-advice-diagnostics/m4-control-credentials.mjs), [`m4-url-diagnostics.mjs`](../scripts/media-advice-diagnostics/m4-url-diagnostics.mjs) | Shared memory-only credential and sanitized address-analysis helpers used by controlled studies and their authored tests; not release validators themselves. |
+| [`m4-control-password-prompt.ps1`](../scripts/media-advice-diagnostics/m4-control-password-prompt.ps1), [`m4-read-control-result.ps1`](../scripts/media-advice-diagnostics/m4-read-control-result.ps1), [`m4-practical-session.ps1`](../scripts/media-advice-diagnostics/m4-practical-session.ps1), [`m4-practical-request.ps1`](../scripts/media-advice-diagnostics/m4-practical-request.ps1) | Explicit operator entrypoints, hidden credential input and local IPC/result handling. Preserve reviewed-checkout/ExpectedCommit fences and credential lifecycle; a working IPC test is not evidence of live source or server authorization behavior. |
+| [`m4-control-diagnostic.mjs`](../scripts/media-advice-diagnostics/m4-control-diagnostic.mjs), [`m4-director-person-diagnostic.mjs`](../scripts/media-advice-diagnostics/m4-director-person-diagnostic.mjs) | Fixed-film source/address and director-profile investigations. Their selected examples/projections are study-specific, not replacements for runtime identity gates or a general release checklist. |
+| [`m4-fockers-control.mjs`](../scripts/media-advice-diagnostics/m4-fockers-control.mjs) | Historical cap10/cap12 studies, including the eight-film cap12 series and in-memory cap10 replay. The cap12 series omits `tmdb-providers` and `motn-title`, so its local maximum is ten source attempts, not an attested server cap12 ledger session. Its report explicitly says `serverLedgerCapAttested: false`. |
+| [`m4-practical-series.mjs`](../scripts/media-advice-diagnostics/m4-practical-series.mjs) | Historical practical series: even the mode named `production-beta` passes `sourceCap: 10`. The name does not make this a validator for the current cap14/global-access release. |
+| [`m4-cascade-comparison.mjs`](../scripts/media-advice-diagnostics/m4-cascade-comparison.mjs), [`m4-predicted-controls.mjs`](../scripts/media-advice-diagnostics/m4-predicted-controls.mjs) | Historical Git-pinned comparisons and sanitized study replay/control. Preserve original commits, historical `research` paths, manifest hashes and reviewed-source fences; these paths refer to Git objects, not a missing current demo dependency. |
+| [`m4-pilot-page-inspection.mjs`](../scripts/media-advice-diagnostics/m4-pilot-page-inspection.mjs), [`m4-profile-markup-inspection.mjs`](../scripts/media-advice-diagnostics/m4-profile-markup-inspection.mjs) | Explicit bounded page/profile investigation tools. The first is a fixed three-card pilot inspector; the second inspects one profile's markup. Neither proves current end-to-end release readiness. |
 
 No operator is run automatically as a release prerequisite. A new live study
 needs an agreed film/target, reviewed source revision, source/credit/time
@@ -37,6 +241,46 @@ not an old pilot activation recipe. Historical SHA prerequisites below remain
 unchanged, including the frozen `42b4b849…` baseline and the operator comparison
 pins. [Physical-media work](m4-physical-media-handoff.md) remains deferred and
 recoverable from Git; none of these streaming studies integrates it into beta.
+
+## Current test layout — 2026-11-14
+
+This layout follow-up starts from develop
+`c9911c814e60bb0d7d79593a184179e996f78ec5`. It consolidates the eight files
+formerly under `tests/` into `test/build/` and `test/recovery/`, retaining each
+basename. The former directory disappears; no aliases or wrappers remain.
+The existing **95 root `test/` files** stay byte-for-byte unchanged: **83 Node
+test entry files and 12 authored fixture modules**. No product, operator,
+package/configuration or database contract changes follow from this move.
+
+| Canonical current file | Scope |
+| --- | --- |
+| [`test/build/build-site.test.mjs`](../test/build/build-site.test.mjs) | Publication allowlist, browser import closure and repeated-build cleanup |
+| [`test/recovery/recovery-archive.test.mjs`](../test/recovery/recovery-archive.test.mjs) | Authored archive encryption/authentication and temporary-file fixtures |
+| [`test/recovery/recovery-local.test.mjs`](../test/recovery/recovery-local.test.mjs) | Authored archive/VM contracts and SQL serialization/ACL strings |
+| [`test/recovery/recovery-m4-compare.test.mjs`](../test/recovery/recovery-m4-compare.test.mjs) | Supplemental M4 archive-comparison fixtures; SQL strings are parsed/compared without execution |
+| [`test/recovery/recovery-local-guards.test.ps1`](../test/recovery/recovery-local-guards.test.ps1) | Windows-only authored path/checkpoint/private-ACL guards |
+| [`test/recovery/recovery-m4-compare-wrapper.test.ps1`](../test/recovery/recovery-m4-compare-wrapper.test.ps1) | Windows-only authored DPAPI/AES-GCM/SQL-string wrapper fixtures; no SQL execution or real checkpoint |
+| [`test/recovery/recovery-password-prompt.test.ps1`](../test/recovery/recovery-password-prompt.test.ps1) | Windows-only authored credential/ACL handling, without a database connection |
+| [`test/recovery/recovery-password-prompt.native.test.ps1`](../test/recovery/recovery-password-prompt.native.test.ps1) | Explicit opt-in: an empty local PostgreSQL cluster and SQL execution; excluded from this no-SQL change |
+
+`package.json` and `npm run test:m4` remain unchanged:
+`node --test --test-concurrency=1 test/*.test.mjs`. Its nonrecursive root glob
+still selects exactly the same **83** M4 entry files; it includes neither the
+build suite nor any recovery suite. The full M4 command includes local SQL
+execution and is therefore outside this change's no-SQL verification scope.
+The Node recovery suites use authored SQL as strings, without a database or
+SQL execution. Native PostgreSQL and real backup/restore operations require
+separate authorization; relocating their tests does not grant it. Current
+commands and prerequisites are in the
+[README](../README.md#build-and-test-commands) and
+[recovery playbook](recovery-playbook.md).
+
+The `tests/` paths, old directory counts and commands in the historical cleanup
+checkpoints below describe their original Git trees and verification records.
+They remain unchanged, including the pinned build-test commands. Use the
+canonical paths above for the present checkout; do not substitute them into a
+historical reproduction without checking out its recorded revision. This layout
+record asserts no new test, SQL, restore, deployment or release result.
 
 ## Historical cleanup checkpoints
 

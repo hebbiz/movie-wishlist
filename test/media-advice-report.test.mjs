@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { safeMediaReport, mediaSourceDetails } from '../assets/media-advice-report.mjs';
+import { safeMediaReport, mediaSourceDetails } from '../src/media-advice/media-advice-report.mjs';
 import { authoredGroupedMediaRows, authoredDuneMediaResult } from './media-advice-group.fixture.mjs';
 import { fetchAssistedKinobaza } from '../netlify/lib/kinobaza-card.mjs';
 import { CARD, markup } from './assisted-kinobaza.fixture.mjs';
 import { IDS } from './film-workflow.fixture.mjs';
 import { productMediaResult } from '../netlify/lib/media-advice-response.mjs';
-import { safeDirectorProfileDiagnostic } from '../shared/director-profile-diagnostics.mjs';
+import { safeDirectorProfileDiagnostic } from '../shared/media-advice/director-profile-diagnostics.mjs';
 
 test('recovered noncritical markup is named without retaining parser attributes or arbitrary issue content', () => {
  for (const issue of ['noncritical-image-markup-recovered', 'noncritical-recommendation-markup-recovered']) {

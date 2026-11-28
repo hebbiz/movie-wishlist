@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { predictedControlManifest, frozenSearchFactory, safeControlURL, createControlTransport,
-  runPredictedControlSeries, loadPredictedControlBaseline, PREDICTED_CONTROL_BASELINE } from '../scripts/m4-predicted-controls.mjs';
+  runPredictedControlSeries, loadPredictedControlBaseline, PREDICTED_CONTROL_BASELINE } from '../scripts/media-advice-diagnostics/m4-predicted-controls.mjs';
 import { resolverQueries, resolverReserveQuery } from '../netlify/lib/kinobaza-resolver.mjs';
 import { extractHtml } from '../netlify/lib/kinobaza-html.mjs';
 import { markup } from './assisted-kinobaza.fixture.mjs';
@@ -22,15 +22,29 @@ const context = () => ({ findURL: 'https://api.themoviedb.org/3/find/tt0290002?e
 const get = () => ({ method: 'GET', redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(1000), headers: { Accept: 'text/html' } });
 
 test('reviewed-source fence covers every current and rebound historical dependency before credentials or HTTP', async () => {
-  const root = new URL('../', import.meta.url), entry = 'scripts/m4-predicted-controls.mjs';
+  const root = new URL('../', import.meta.url), entry = 'scripts/media-advice-diagnostics/m4-predicted-controls.mjs';
   const source = await readFile(new URL(entry, root), 'utf8');
   const manifest = source.match(/const usedPaths = \[([\s\S]*?)\];/);
   assert.ok(manifest, 'The control must retain its explicit reviewed-source manifest.');
   const protectedPaths = [...manifest[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.ok(protectedPaths.includes('src/media-advice/media-advice-presentation.mjs'),
+    'The current canonical frontend dependency must be fenced before credentials.');
+  assert.ok(!protectedPaths.includes('assets/media-advice-presentation.mjs'),
+    'A generated public forwarding URL cannot stand in for the current source guard.');
+  assert.match(source, /\bfrom ['"]\.\.\/\.\.\/src\/media-advice\/media-advice-presentation\.mjs['"]/);
+  assert.ok(protectedPaths.includes('netlify/lib/media-advice/identity'),
+    'Moved server identity dependencies must remain guarded before credentials.');
   const historicalPaths = ['research/grounded-answer-demo/assisted-kinobaza.mjs', 'netlify/lib/kinobaza-director-verifier.mjs', 'netlify/lib/kinobaza-resolver.mjs'];
   const rebound = new Map([
     ['research/grounded-answer-demo/html-source.mjs', 'netlify/lib/kinobaza-html.mjs'],
     ['research/grounded-answer-demo/tmdb.mjs', 'netlify/lib/media-source-tmdb.mjs'],
+    ['shared/media-advice-diagnostics.mjs', 'shared/media-advice/media-advice-diagnostics.mjs'],
+    ['shared/director-profile-diagnostics.mjs', 'shared/media-advice/director-profile-diagnostics.mjs'],
+    ['shared/media-search-relevance-diagnostic.mjs', 'shared/media-advice/media-search-relevance-diagnostic.mjs'],
+    ['shared/director-alias-crosswalk.mjs', 'netlify/lib/media-advice/identity/director-alias-crosswalk.mjs'],
+    ['shared/film-release-year.mjs', 'netlify/lib/media-advice/identity/film-release-year.mjs'],
+    ['shared/terminal-roman-title.mjs', 'netlify/lib/media-advice/identity/terminal-roman-title.mjs'],
+    ['shared/ukrainian-g-title.mjs', 'netlify/lib/media-advice/identity/ukrainian-g-title.mjs'],
   ]), visited = new Set();
   const visit = async (path, historical = false) => {
     const key = `${historical ? PREDICTED_CONTROL_BASELINE : 'current'}:${path}`;
@@ -60,9 +74,9 @@ test('reviewed-source fence covers every current and rebound historical dependen
 
 test('all seven operators and pinned comparison loaders load no current demo or test modules', () => {
   const operators = ['cascade-comparison', 'control-diagnostic', 'director-person-diagnostic', 'fockers-control', 'practical-series', 'predicted-controls', 'url-diagnostics']
-    .map(name => new URL(`../scripts/m4-${name}.mjs`, import.meta.url).href);
-  const cascade = new URL('../scripts/m4-cascade-comparison.mjs', import.meta.url).href;
-  const predicted = new URL('../scripts/m4-predicted-controls.mjs', import.meta.url).href;
+    .map(name => new URL(`../scripts/media-advice-diagnostics/m4-${name}.mjs`, import.meta.url).href);
+  const cascade = new URL('../scripts/media-advice-diagnostics/m4-cascade-comparison.mjs', import.meta.url).href;
+  const predicted = new URL('../scripts/media-advice-diagnostics/m4-predicted-controls.mjs', import.meta.url).href;
   const script = `import { registerHooks } from 'node:module';
     registerHooks({ resolve(specifier, context, nextResolve) {
       const resolved = nextResolve(specifier, context);

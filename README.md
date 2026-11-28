@@ -77,13 +77,17 @@ dependency PGlite supports local database-contract tests. The package exposes
 | `app.html`, `app.js`, `styles.css` | authenticated application UI and client logic |
 | `invite.html` | invitation landing flow |
 | `service-worker.js`, `site.webmanifest` | PWA installation, push and notification navigation |
-| `assets/` | artwork, icons and browser media-advice modules; TMDb logo at `assets/icons/tmdb.svg` |
-| `shared/` | pure identity, diagnostics and URL-policy modules shared by browser/server consumers |
+| `assets/` | static artwork, icons and Mykola GIF; TMDb logo at `assets/icons/tmdb.svg` |
+| `src/media-advice/` | six canonical browser media-advice modules: controller, entry access, presentation, link choices, icons and protected report |
+| `shared/media-advice/` | four pure URL-policy/diagnostic modules actually consumed by both browser and server |
 | `netlify/functions/` | `movie-search.js`, `movie-lookup.js`, `invite-preview.js` and `media-advice.mjs` endpoints |
 | `netlify/lib/` | media-advice orchestration, source adapters, extraction, identity/profile verification and request-budget helpers |
-| `scripts/` | two build scripts plus explicit operator/controlled-study tools; not an automatic release-validation suite |
-| `test/` | M4 product, server, identity, access, browser, operator and historical-parity tests; canonical authored fixtures |
-| `tests/` | static-publication and recovery-tool tests, separate from `npm run test:m4` |
+| `netlify/lib/media-advice/identity/` | six server-owned film/person identity, release-year and narrow title-spelling helpers; not static website files |
+| `scripts/` | `build-site.mjs` and `stamp-media-advice-build.mjs` at the directory root; publication and develop build provenance |
+| `scripts/media-advice-diagnostics/` | fourteen explicit operator/controlled-study files (ten `.mjs`, four `.ps1`); not an automatic release-validation suite |
+| `test/` | 83 root M4 test entry files and 12 canonical authored fixture modules |
+| `test/build/` | static-publication test, separate from `npm run test:m4` |
+| `test/recovery/` | three Node recovery-tool tests and four Windows PowerShell test scripts; separate from `npm run test:m4` |
 | `supabase/functions/` | movie-activity and Social Advice push delivery |
 | `supabase/migrations/` | ordered database changes; repository presence does not prove deployment |
 | `supabase/operations/` | scoped preflight, activation/kill-switch and recovery tools; inspect their version-specific runbooks before use |
@@ -92,6 +96,34 @@ dependency PGlite supports local database-contract tests. The package exposes
 | `docs/baselines/` | current repository/deployment evidence records |
 | `docs/m4-*.md` | current M4 status, dated research/operation records, cleanup inventory and physical-media handoff |
 | `.site-dist/` | generated Netlify static publish directory, not the source checkout or Functions source |
+
+Media-advice browser code belongs in `src/media-advice/`, separate from static
+artwork and the server-side modules in `netlify/lib/`. The four policies shared
+by both runtimes belong in `shared/media-advice/`; server-only identity helpers
+belong in `netlify/lib/media-advice/identity/`. Ownership follows actual consumers,
+not whether a module happens to be pure. The browser does not import server code
+or test fixtures. Images,
+service icons, the GIF and TMDb attribution keep their existing `/assets/` URLs.
+The build also generates six small ESM forwarders at the former
+`/assets/media-advice*.mjs` URLs for already-open pages. They re-export the
+canonical modules, not a second implementation. New code and current tests use
+`src/media-advice/`; the old URLs exist in built publication, not as source
+modules to maintain. Four generated forwarders also preserve the old flat
+`/shared/<name>.mjs` URLs used by those browser modules. The six server-only
+identity files have no public compatibility URL. See the
+[rule ownership and compatibility boundaries](docs/m4-runtime-separation.md#media-advice-rule-ownership--2026-11-11).
+Their [retirement plan](docs/m4-runtime-separation.md#forwarder-retirement-plan--2026-11-14)
+requires a separate cleanup PR no earlier than 30 days after the production deploy
+of 1.4.1, a dependency review and an old-tab risk assessment; elapsed time alone
+does not establish that no old tabs remain.
+
+The fourteen local media-advice study/diagnostic files have one owner directory,
+`scripts/media-advice-diagnostics/`, so the two publication tools remain visible
+at the root of `scripts/`. Their basenames, explicit opt-ins, reviewed-checkout
+guards and credential/IPC boundaries remain. There are no wrappers at the former
+`scripts/m4-*` paths. Use the [current operator inventory](docs/m4-runtime-separation.md#current-operator-scope--2026-11-14)
+for current locations; dated commands and pinned Git paths retain their historical
+meaning. Relocation does not make cap10/cap12 studies current cap14 validators.
 
 The Windows/LAN/Termius demo under `research/grounded-answer-demo` was retired
 in [#240](https://github.com/hebbiz/movie-wishlist/pull/240). It is not a supported
@@ -126,23 +158,34 @@ production readiness. These commands do not install or migrate a Supabase projec
 
 ### Build and test commands
 
-`test/` currently contains 81 Node test entry files and 12 authored fixture
-modules. `tests/` contains four Node test files and four Windows PowerShell test
-scripts. They are deliberately separate; running one directory does not cover
-the other.
+The root of `test/` retains the same 83 Node test entry files and 12 authored
+fixture modules. `test/build/` contains one Node test file; `test/recovery/`
+contains three Node test files and four Windows PowerShell test scripts. The
+former `tests/` directory has no aliases or wrappers. The unchanged `test:m4`
+command uses the nonrecursive `test/*.test.mjs` selection, so it still selects
+exactly the same 83 root entry files and excludes both nested suites. See the
+[current test inventory](docs/m4-runtime-separation.md#current-test-layout--2026-11-14)
+for canonical paths and the distinction from historical commands.
 
 | Command | Scope and limitations |
 | --- | --- |
-| `npm run test:m4` | Runs `node --test --test-concurrency=1 test/*.test.mjs`; includes controlled source fixtures and local PGlite/SQL contract tests, not migrations against the target database. Native/browser scenarios have additional prerequisites and may skip. |
-| `node --test tests/build-site.test.mjs` | Builds/rebuilds `.site-dist`, checks the public allowlist, browser dependencies and removal of stale output. |
-| `node --test tests/recovery-archive.test.mjs tests/recovery-local.test.mjs` | Authored recovery-tool fixtures and temporary local files, not a restore of the current M4 database. |
-| `node --test tests/recovery-m4-compare.test.mjs` | Authored supplemental M4 archive-comparison fixtures; cannot promote a failed full restore into a PASS. |
-| `pwsh -NoProfile -File tests/recovery-local-guards.test.ps1` | Windows-only authored path/checkpoint/private-ACL guards; no actual backup, VM or restore. |
-| `pwsh -NoProfile -File tests/recovery-m4-compare-wrapper.test.ps1` | Windows-only wrapper with authored DPAPI/AES-GCM inputs and preserved full `verified:false`; no real checkpoint or restore. |
-| `pwsh -NoProfile -File tests/recovery-password-prompt.test.ps1` | Windows-only authored credential/ACL handling test; no real credentials or database connection. |
-| `pwsh -NoProfile -File tests/recovery-password-prompt.native.test.ps1` | Explicit native Windows test of an empty local PostgreSQL 17 cluster; requires the already-installed PG 17.11 binaries at the path declared in that script. Not a target-database restore or an installer. |
+| `npm run test:m4` | Runs `node --test --test-concurrency=1 test/*.test.mjs`; includes controlled source fixtures and executes local PGlite/SQL contract tests, not migrations against the target database. Native/browser scenarios have additional prerequisites and may skip. This full command is outside a no-SQL verification scope. |
+| `node --test test/build/build-site.test.mjs` | Builds/rebuilds `.site-dist`, checks the public allowlist, browser dependencies and removal of stale output. |
+| `node --test test/recovery/recovery-archive.test.mjs test/recovery/recovery-local.test.mjs` | Authored recovery-tool fixtures and temporary local files; SQL is parsed/compared as strings, with no SQL execution or real restore. |
+| `node --test test/recovery/recovery-m4-compare.test.mjs` | Authored supplemental M4 archive-comparison SQL strings, without SQL execution; cannot promote a failed full restore into a PASS. |
+| `pwsh -NoProfile -File test/recovery/recovery-local-guards.test.ps1` | Windows-only authored path/checkpoint/private-ACL guards; no actual backup, VM or restore. |
+| `pwsh -NoProfile -File test/recovery/recovery-m4-compare-wrapper.test.ps1` | Windows-only wrapper with authored DPAPI/AES-GCM inputs and SQL strings, preserving full `verified:false`; no SQL execution, real checkpoint or restore. |
+| `pwsh -NoProfile -File test/recovery/recovery-password-prompt.test.ps1` | Windows-only authored credential/ACL handling test; no real credentials or database connection. |
+| `pwsh -NoProfile -File test/recovery/recovery-password-prompt.native.test.ps1` | Explicit opt-in native Windows test: starts an empty local PostgreSQL 17 cluster and executes SQL. Requires the already-installed PG 17.11 binaries at the path declared in that script. Outside this no-SQL layout verification; not a target-database restore or an installer. |
 | `node --test --test-concurrency=1 test/media-advice-browser.test.mjs test/media-advice-apple-subscription-browser.test.mjs` | Controlled browser scenarios; set `PLAYWRIGHT_MODULE_PATH` to an existing Playwright module and optionally `PLAYWRIGHT_CHANNEL` for an installed browser. These fixtures are not live source checks or a physical iPhone test. |
 | `node --test --test-concurrency=1 test/media-advice-runtime-parity.test.mjs test/media-advice-fixture-parity.test.mjs test/media-advice-history.test.mjs` | Frozen baseline and fixture/history checks; the pinned historical Git objects must exist locally. |
+| `node --test test/m4-diagnostics-layout.test.mjs` | Fixed-body relocation parity for all fourteen diagnostic tools, canonical paths/no wrappers and root build tools; nine importable Node tools plus the CLI-only pilot refusal and mocked wrong-commit/dirty-source guards. No live source requests or database checks. |
+
+This layout-only change excludes SQL execution, including local PGlite and
+native PostgreSQL tests, as well as real backup/restore operations. Authored
+SQL strings in the Node recovery suites are fixture data, not statements sent
+to a database. The native recovery test above requires a separate explicit
+opt-in when SQL execution is authorized; its new location does not authorize it.
 
 For frozen runtime parity the fixed baseline is
 `42b4b849d77281e1660701500c7bba9e6ec44b02`. If the test reports it missing,
@@ -152,6 +195,39 @@ explicitly obtain that history and rerun the test:
 git fetch origin 42b4b849d77281e1660701500c7bba9e6ec44b02
 node --test test/media-advice-runtime-parity.test.mjs
 ```
+
+Frontend/rule relocation parity and the retained-document browser fixture need
+**both** pinned Git objects: the released v1.4.0 baseline
+`15e29db04cf536c707a7d7dfba713affd57cac2c` and the post-#245, pre-rule-separation
+baseline `a060cf6f9e2022fbdd5635623432b3684c1632a7`. If either is missing,
+explicitly fetch it before rerunning:
+
+```sh
+git fetch origin 15e29db04cf536c707a7d7dfba713affd57cac2c
+git fetch origin a060cf6f9e2022fbdd5635623432b3684c1632a7
+node --test test/media-advice-layout-browser.test.mjs
+```
+
+The two parity checks need only Git/Node; the browser scenarios use the same
+`PLAYWRIGHT_MODULE_PATH`/`PLAYWRIGHT_CHANNEL` prerequisites described above.
+Missing history fails with the exact fetch command, without auto-fetch, skip or
+current-code substitution. Retained-document scenarios switch local static roots
+for the v1.4.0 asset paths and #245 source paths with old flat shared imports,
+not a live Netlify deploy or full-app Save.
+
+Diagnostic-tool relocation parity requires Git and the fixed pre-move develop
+object `d7c98664ad5b3a975b47cca237ba9e30b865e0ee`. If it is missing, explicitly
+fetch it and rerun the focused check:
+
+```sh
+git fetch origin d7c98664ad5b3a975b47cca237ba9e30b865e0ee
+node --test test/m4-diagnostics-layout.test.mjs
+```
+
+The test compares all fourteen bodies with that fixed Git tree, allowing only
+reviewed import/repository-root/source-guard path changes and line-ending
+normalization. Missing history fails with the fetch command; there is no
+automatic fetch, skip or current-body substitute.
 
 For a shallow clone, `git fetch --unshallow origin` is another explicit option.
 The tests neither auto-fetch nor silently substitute current runtime code.
@@ -207,9 +283,14 @@ commit merely by running the script. Netlify-provided build metadata names are
 `NETLIFY`, `CONTEXT`, `BRANCH`, `COMMIT_REF` and `DEPLOY_ID`.
 
 The static allowlist retains the seven root browser/PWA files, `assets/`,
-`shared/`, `privacy/` and `terms/`, excluding Markdown provenance files. It
-does not publish documentation, research, server code, tests, scripts,
-migrations or configuration. All four Netlify Functions and their dependencies
+`privacy/`, `terms/`, the six explicit browser modules under `src/media-advice/`
+and the four explicit rules under `shared/media-advice/`, excluding Markdown
+provenance files. It does not publish arbitrary future `src/` or `shared/` files,
+documentation, research, server code, tests, scripts, migrations or configuration.
+Six generated legacy module forwarders under `assets/` and four at the former
+flat `shared/` paths are part of this public compatibility surface; no identity
+implementation from `netlify/` is copied into static output.
+All four Netlify Functions and their dependencies
 remain in the full checkout for Functions bundling, outside the static publish
 directory. TMDb attribution continues to use `/assets/icons/tmdb.svg`.
 
@@ -225,6 +306,7 @@ process.
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
+- [v1.4.1 release preparation](docs/releases/1.4.1/README.md)
 - [v1.4.0 release notes](docs/releases/1.4.0/README.md)
 - [Local database backup/restore playbook and safety boundaries](docs/recovery-playbook.md)
 - [v1.3.1 baseline record](docs/baselines/v1.3.1.md)

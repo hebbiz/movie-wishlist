@@ -2,14 +2,14 @@
 // responses. Both policies inspect the same in-memory current card response.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { extractHtml } from '../netlify/lib/kinobaza-html.mjs';
-import { assistedIdentity } from '../netlify/lib/kinobaza-card.mjs';
+import { extractHtml } from '../../netlify/lib/kinobaza-html.mjs';
+import { assistedIdentity } from '../../netlify/lib/kinobaza-card.mjs';
 export const CASCADE_BASELINE_SHA = '5a9c3c38f892644d04988d9055e3463fc6b9b86b';
 const source = 'research/grounded-answer-demo/assisted-kinobaza.mjs';
 
 export async function loadCascadeBaseline(sha = CASCADE_BASELINE_SHA) {
   if (![CASCADE_BASELINE_SHA,'21d1be24acf2b654254c38c9b252246ed8de1343'].includes(sha)) throw Error('fixed-local-baseline-required');
-  const root = new URL('../', import.meta.url), moduleURL = new URL(source, root);
+  const root = new URL('../../', import.meta.url), moduleURL = new URL(source, root);
   // The protected Windows worker intentionally has no inherited PATH. Use the
   // verified local Git executable, like the runner's fixed Node executable.
   const git = process.platform === 'win32' ? 'C:/Program Files/Git/cmd/git.exe' : 'git';
@@ -18,16 +18,21 @@ export async function loadCascadeBaseline(sha = CASCADE_BASELINE_SHA) {
   // Keep the pinned body/gates and Git source path. Its extractor import used
   // the demo wrapper only with an explicit identityCheck, which delegates
   // unchanged to this runtime extractor. No demo scenario/catalogue is needed.
-  let extractorImports = 0;
+  const runtimeImports = new Map([
+    ['research/grounded-answer-demo/html-source.mjs', 'netlify/lib/kinobaza-html.mjs'],
+    ['shared/media-advice-diagnostics.mjs', 'shared/media-advice/media-advice-diagnostics.mjs'],
+    ['shared/director-alias-crosswalk.mjs', 'netlify/lib/media-advice/identity/director-alias-crosswalk.mjs'],
+  ]), rebound = new Map();
   const code = baseline.replace(/from '(\.[^']+)'/g, (_, path) => {
     const absolute = new URL(path, moduleURL);
-    if (absolute.href === new URL('research/grounded-answer-demo/html-source.mjs', root).href) {
-      extractorImports++;
-      return `from '${new URL('netlify/lib/kinobaza-html.mjs', root).href}'`;
+    const relative = fileURLToPath(absolute).slice(fileURLToPath(root).length).replaceAll('\\', '/');
+    if (runtimeImports.has(relative)) {
+      rebound.set(relative, (rebound.get(relative) ?? 0) + 1);
+      return `from '${new URL(runtimeImports.get(relative), root).href}'`;
     }
     return `from '${absolute.href}'`;
   });
-  if (extractorImports !== 1) throw Error('fixed-baseline-extractor-import-unestablished');
+  if ([...runtimeImports.keys()].some(path => rebound.get(path) !== 1)) throw Error('fixed-baseline-runtime-import-unestablished');
   const loaded = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
   loaded.assistedIdentity.baselineSha = sha;
   return loaded.assistedIdentity;
