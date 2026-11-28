@@ -4,6 +4,28 @@ This file records user-visible and operational changes to Movie Wishlist. The
 v1.3.1 section is derived from the repository diff between `v1.3.0` and the
 reviewed production baseline.
 
+## [1.4.1] — prepared, not released
+
+### Changed
+
+- Organized media-advice browser modules, shared policies and server-only
+  identity rules by ownership. Six former `assets/` module URLs and four former
+  flat `shared/` URLs remain as generated compatibility forwarders.
+- Organized diagnostic tools and consolidated build and recovery tests under
+  `test/`. Historical operator paths and Git references remain historical.
+- Recorded the November 15 encrypted logical checkpoint, isolated restore and
+  retained recovery evidence in the [playbook](docs/recovery-playbook.md).
+
+### Boundaries
+
+- The isolated restore's data and M4 checks passed; full verification remains
+  **`verified:false`** because of GraphQL and extension ACL/schema differences.
+  Storage object bytes, secrets and external service configuration are excluded.
+- No physical-media search is included. The compatibility forwarders require a
+  separate assessment after at least 30 calendar days from actual production
+  publication, including dependencies and the risk to old open tabs.
+- [Release preparation and validation boundaries](docs/releases/1.4.1/README.md).
+
 ## [1.4.0]
 
 Prepared on **2026-11-11**. At that time, the versioned tag and GitHub Release
