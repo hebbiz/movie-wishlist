@@ -285,30 +285,91 @@ function newMediaAdviceFormSession() {
 }
 let mediaAdviceFormSession = newMediaAdviceFormSession();
 let mediaAdviceEstablished = null;
+let mediaAdviceTransferFeedback = null;
 
 function clearMediaAdviceTransferStatus() {
+  const feedback = mediaAdviceTransferFeedback;
+  mediaAdviceTransferFeedback = null;
+  if (feedback) {
+    clearTimeout(feedback.timer);
+    feedback.events.abort(); feedback.observer.disconnect();
+    for (const field of feedback.fields) field.classList.remove('media-advice-transferred-field');
+  }
   const status = document.getElementById('mediaAdviceTransferStatus');
-  status.textContent = ''; status.hidden = true;
+  status.textContent = '';
 }
 
-function showMediaAdviceTransferStatus({ changed, preservedURL }) {
+function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedURL }) {
+  clearMediaAdviceTransferStatus();
   const status = document.getElementById('mediaAdviceTransferStatus');
   const label = submitButton.textContent.trim();
   const save = /^(Додати|Зберегти(?: зміни)?)$/.test(label)
     ? `Натисніть «${label}», щоб зберегти картку.` : 'Збережіть картку звичайною кнопкою форми.';
-  status.textContent = changed ? `Пораду перенесено у форму. Картку ще не збережено. ${save}`
+  let message = changed ? `Пораду перенесено. ${save}`
     : 'Обрані значення вже є у формі. Поля не змінено.';
-  if (preservedURL) status.textContent += ' Поточне посилання залишено без змін: придатного нового посилання немає.';
+  if (preservedURL) message += ' Попереднє посилання залишено: придатного нового посилання немає.';
   // Non-wishlist cards normally hide the recommended-medium editor. Reveal
   // the actual transferred fields without changing status or owned medium.
   recommendedMediumGroup.style.display = 'block';
   document.getElementById('purchaseGroup').style.display = 'block';
-  status.hidden = false; status.focus();
+  const fields = [...new Set(changedFields)].filter(id => ['recommended_medium', 'purchase_url'].includes(id))
+    .map(id => document.getElementById(id));
+  const contextKey = JSON.stringify(mediaAdviceContext()), returnFocus = document.activeElement;
+  const feedback = { fields, events: new AbortController(), observer: null, timer: null, interacted: false, announced: false };
+  mediaAdviceTransferFeedback = feedback;
+  const current = () => mediaAdviceTransferFeedback === feedback && contextKey === JSON.stringify(mediaAdviceContext()) &&
+    !!mediaAdviceContext() && movieForm.getClientRects().length > 0 && !mediaAdviceController?.dialog.open;
+  const interacted = () => { feedback.interacted = true; };
+  const options = { capture: true, passive: true, signal: feedback.events.signal };
+  for (const event of ['pointerdown', 'keydown', 'focusin', 'input', 'wheel', 'touchstart']) document.addEventListener(event, interacted, options);
+  window.addEventListener('blur', interacted, options);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interacted(); }, options);
+  feedback.observer = new MutationObserver(() => {
+    if (mediaAdviceTransferFeedback === feedback && !current()) clearMediaAdviceTransferStatus();
+  });
+  feedback.observer.observe(formPanel, { attributes: true, attributeFilter: ['style', 'hidden'] });
+  const finish = () => {
+    if (mediaAdviceTransferFeedback !== feedback || feedback.announced) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    feedback.announced = true; feedback.events.abort();
+    // One persistent live-region update; focusing the button neither focuses
+    // this text nor repeats it through an aria-describedby relationship.
+    status.textContent = message;
+    if (feedback.interacted || document.activeElement !== returnFocus || submitButton.disabled || !canApplyMediaAdvice()) return;
+    submitButton.focus({ preventScroll: true });
+    // Reveal only what is outside the viewport, once, without smooth motion
+    // or focusing an input (which would open the mobile keyboard).
+    if (submitButton.getBoundingClientRect().top < 0) submitButton.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    else if (status.getBoundingClientRect().bottom > window.innerHeight) status.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  };
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reducedMotion.addEventListener('change', event => { if (event.matches) finish(); }, { signal: feedback.events.signal });
+  if (fields.length) {
+    // Restart repeated transfers together, including fields just revealed.
+    void movieForm.offsetWidth;
+    for (const field of fields) field.classList.add('media-advice-transferred-field');
+    feedback.timer = setTimeout(() => {
+      if (mediaAdviceTransferFeedback !== feedback) return;
+      finish();
+      if (mediaAdviceTransferFeedback !== feedback) return;
+      for (const field of fields) field.classList.remove('media-advice-transferred-field');
+      feedback.events.abort(); feedback.observer.disconnect();
+      mediaAdviceTransferFeedback = null;
+    }, 700);
+  }
+  if (!fields.length || reducedMotion.matches) finish();
+  if (!fields.length) {
+    feedback.observer.disconnect();
+    if (mediaAdviceTransferFeedback === feedback) mediaAdviceTransferFeedback = null;
+  }
 }
 
 for (const id of ['recommended_medium', 'purchase_url']) for (const event of ['input', 'change']) {
   document.getElementById(id).addEventListener(event, clearMediaAdviceTransferStatus);
 }
+document.getElementById('mediaAdviceEntry').addEventListener('click', clearMediaAdviceTransferStatus);
+movieForm.addEventListener('reset', clearMediaAdviceTransferStatus);
+movieForm.addEventListener('submit', clearMediaAdviceTransferStatus);
 
 function invalidateMediaAdvice() {
   clearMediaAdviceTransferStatus();

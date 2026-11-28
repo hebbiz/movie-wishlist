@@ -115,7 +115,9 @@ test('fresh additions and exact no-ops use authorization without a replacement s
     assert.equal(h.control.dialog.open, false); assert.equal(checks, 1);
     assert.equal(writes, same ? 0 : 1);
     assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: original.link.href });
-    assert.deepEqual(transferred, [{ changed: !same, preservedURL: false, dialogOpen: false }]);
+    assert.deepEqual(transferred, [{ changed: !same, preservedURL: false,
+      changedFields: same ? [] : ['recommended_medium', 'purchase_url'], dialogOpen: false }]);
+    assert.equal(Object.isFrozen(transferred[0].changedFields), true, 'completion retains the immutable actual field list');
     await h.entry.click(); assert.equal(h.control.dialog.open, true); assert.equal(h.state.calls, 1);
   });
 });
@@ -127,7 +129,8 @@ test('compact replacement confirmation lists only the fields that actually chang
     ['URL only', { recommended_medium: services.apple[1], purchase_url: 'https://manual.example/' }, ['purchase_url']],
     ['both', { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' }, ['recommended_medium', 'purchase_url']],
   ]) await t.test(name, async t => {
-    const h = await harness(t, [original], {}, true, form);
+    const transferred = [];
+    const h = await harness(t, [original], {}, true, form, { onTransfer: info => transferred.push(info) });
     await h.button('Обрати').click();
     const preview = h.control.dialog.querySelector('.media-advice-preview');
     assert.equal(preview.querySelector('h3').textContent, 'Оновити картку?');
@@ -137,6 +140,11 @@ test('compact replacement confirmation lists only the fields that actually chang
     await h.button('Назад до порад').click();
     assert.equal(h.control.dialog.querySelector('.media-advice-preview'), null); assert.equal(h.state.output, null);
     assert.equal(h.state.calls, 1);
+    await h.button('Обрати').click(); await h.button('Перенести в картку').click();
+    assert.deepEqual(transferred, [{ changed: true, preservedURL: false, changedFields: expected }]);
+    assert.equal(Object.isFrozen(transferred[0].changedFields), true);
+    assert.deepEqual(Object.keys(h.state.output), ['recommended_medium', 'purchase_url']);
+    assert.equal(h.state.calls, 1, 'cancel and reselect reuse the same discovery');
   });
 });
 
@@ -154,7 +162,8 @@ test('missing and unsafe selected links keep an old link on the fast path and of
     await h.button('Обрати').click();
     assert.equal(h.control.dialog.querySelector('.media-advice-preview'), null);
     assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: 'https://manual.example/EXACT%2f#Keep' });
-    assert.deepEqual(transferred, [{ changed: true, preservedURL: true }]); assert.equal(writes, 1);
+    assert.deepEqual(transferred, [{ changed: true, preservedURL: true, changedFields: ['recommended_medium'] }]); assert.equal(writes, 1);
+    assert.equal(Object.isFrozen(transferred[0].changedFields), true);
     await h.entry.click();
     checkbox().checked = true; for (const callback of checkbox().listeners.change) callback();
     await h.button('Обрати').click();
@@ -164,7 +173,8 @@ test('missing and unsafe selected links keep an old link on the fast path and of
     assert.match(preview.textContent, /буде очищено/); assert.equal(form.purchase_url, 'https://manual.example/EXACT%2f#Keep');
     await h.button('Перенести в картку').click();
     assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: '' }); assert.equal(writes, 2);
-    assert.deepEqual(transferred[1], { changed: true, preservedURL: false }); assert.equal(h.state.calls, 1);
+    assert.deepEqual(transferred[1], { changed: true, preservedURL: false, changedFields: ['purchase_url'] }); assert.equal(h.state.calls, 1);
+    assert.equal(Object.isFrozen(transferred[1].changedFields), true);
   });
 });
 
@@ -222,7 +232,7 @@ test('changing the selected service during fast authorization rejects the old re
   pendingChecks[1](true); await second;
   assert.equal(writes, 1); assert.equal(h.control.dialog.open, false);
   assert.deepEqual(form, { recommended_medium: services.prime[1], purchase_url: prime.link.href });
-  assert.deepEqual(transfers, [{ changed: true, preservedURL: false }]); assert.equal(h.state.calls, 1);
+  assert.deepEqual(transfers, [{ changed: true, preservedURL: false, changedFields: ['recommended_medium', 'purchase_url'] }]); assert.equal(h.state.calls, 1);
 });
 
 test('cached basic availability preserves a fresh-result diagnostic affordance but does not reveal it before a fresh check', async t => {

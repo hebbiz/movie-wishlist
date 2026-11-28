@@ -49,8 +49,10 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
 
     async function setup(t, width, options = {}) {
       const state = { discoveries: 0, applyChecks: 0, mode: 'allow', pending: [], remote: [],
+        before: { recommended_medium: options.medium ?? '', purchase_url: options.url ?? '' },
         rows: options.rows ?? [row()] };
-      const context = await browser.newContext({ viewport: { width, height: width <= 480 ? 812 : 900 }, serviceWorkers: 'block' });
+      const context = await browser.newContext({ viewport: { width, height: width <= 480 ? 812 : 900 },
+        reducedMotion: options.reducedMotion ?? 'no-preference', serviceWorkers: 'block' });
       t.after(async () => { state.pending.splice(0).forEach(resolve => resolve()); await context.close(); });
       await context.addInitScript(() => {
         const realNow = Date.now.bind(Date); window.authoredOffset = 0;
@@ -103,6 +105,51 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
     const choose = page => page.getByRole('button', { name: 'Обрати', exact: true });
     const apply = page => page.getByRole('button', { name: 'Перенести в картку', exact: true });
     const back = page => page.getByRole('button', { name: 'Назад до порад', exact: true });
+    const accents = page => page.locator('.media-advice-transferred-field');
+    async function highlightedFields(page) { return accents(page).evaluateAll(fields => fields.map(field => field.id).sort()); }
+    async function feedbackStructure(page) {
+      const structure = await page.locator('#mediaAdviceTransferStatus').evaluate(element => {
+        const style = getComputedStyle(element);
+        return { previous: element.previousElementSibling?.id, role: element.getAttribute('role'), live: element.getAttribute('aria-live'),
+          atomic: element.getAttribute('aria-atomic'), hidden: element.hasAttribute('hidden'), tabindex: element.getAttribute('tabindex'),
+          background: style.backgroundColor, border: style.borderStyle };
+      });
+      assert.deepEqual(structure, { previous: 'submitButton', role: 'status', live: 'polite', atomic: 'true',
+        hidden: false, tabindex: null, background: 'rgba(0, 0, 0, 0)', border: 'none' }, 'compact live hint follows Save without a separate colored panel');
+      assert.equal(await page.locator('#submitButton').evaluate(button =>
+        (button.getAttribute('aria-describedby') ?? '').split(/\s+/).includes('mediaAdviceTransferStatus')), false,
+      'Save focus must not repeat the live hint through aria-describedby');
+    }
+    async function feedbackVisible(page) {
+      const geometry = await page.evaluate(() => ['submitButton', 'mediaAdviceTransferStatus'].map(id => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        return { id, top: rect.top, bottom: rect.bottom, viewport: window.innerHeight };
+      }));
+      for (const rect of geometry) assert.ok(rect.top >= -0.5 && rect.bottom <= rect.viewport + 0.5,
+        `${rect.id} stays vertically visible after automatic focus`);
+    }
+    async function eventually(page, predicate, message) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await page.evaluate(predicate)) return;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.fail(message);
+    }
+    async function pauseClock(page) {
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 100);
+    }
+    async function transferWithoutReplacement(page) {
+      await choose(page).evaluate(button => button.click());
+      await eventually(page, () => !mediaAdviceController.dialog.open, 'authorized transfer should return to the local form');
+    }
+    async function localOnly(page, state, expectedURL = href) {
+      assert.equal(await page.locator('#purchase_url').inputValue(), expectedURL);
+      assert.equal(await page.evaluate(() => authoredDBWrites.length), 0, 'feedback never performs Save');
+      assert.equal(state.discoveries, 1, 'feedback never repeats discovery');
+      assert.deepEqual(state.remote, []);
+    }
     async function returned(page, state, medium, url, { unchanged = false, add = false } = {}) {
       await page.waitForFunction(() => !mediaAdviceController.dialog.open);
       assert.equal(await page.locator('#recommended_medium').inputValue(), medium);
@@ -110,11 +157,14 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(await page.locator('#recommended_medium').isEditable(), true);
       assert.equal(await page.locator('#purchase_url').isEditable(), true);
       const notice = page.locator('#mediaAdviceTransferStatus');
+      const output = { recommended_medium: medium, purchase_url: url };
+      const changed = Object.keys(output).filter(field => output[field] !== state.before[field]).sort();
+      assert.deepEqual(await highlightedFields(page), changed, 'only fields whose local values actually changed receive the accent');
+      await feedbackStructure(page);
+      await page.waitForFunction(() => document.activeElement === document.getElementById('submitButton'));
+      await feedbackVisible(page);
+      assert.deepEqual(await highlightedFields(page), [], 'normal-motion accent ends before Save receives focus');
       assert.equal(await notice.isVisible(), true);
-      assert.equal(await notice.getAttribute('role'), 'status');
-      assert.equal(await notice.getAttribute('aria-live'), 'polite');
-      assert.equal(await notice.getAttribute('aria-atomic'), 'true');
-      assert.equal(await notice.evaluate(e => e === document.activeElement), true);
       const text = await notice.innerText();
       if (unchanged) assert.match(text, /вже|не змін/i, 'same values are described truthfully');
       else {
@@ -215,7 +265,8 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await page.waitForTimeout(60);
         assert.equal(await page.locator('#recommended_medium').inputValue(), replacing ? 'DVD' : '');
         assert.equal(await page.locator('#purchase_url').inputValue(), mode.endsWith('form-edit') || mode === 'replace-edit' ? 'https://manual.example.invalid/changed' : replacing ? oldHref : '');
-        assert.equal(await page.locator('#mediaAdviceTransferStatus').isVisible(), false);
+        assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+        assert.deepEqual(await highlightedFields(page), []);
       }
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
@@ -235,5 +286,168 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(await choose(page).evaluate(e => e === document.activeElement), true);
       await choose(page).click(); await apply(page).click();
       await returned(page, state, 'Apple TV / iTunes', href);
+    });
+
+    for (const width of [375, 1280]) await t.test(`changed-field accent then compact Save hint / ${width}px`, async t => {
+      const { page, state } = await setup(t, width);
+      await pauseClock(page);
+      await page.evaluate(() => {
+        window.authoredFeedbackWrites = []; window.authoredFeedbackScrolls = []; window.authoredFeedbackFocus = [];
+        const hint = document.getElementById('mediaAdviceTransferStatus');
+        window.authoredHintObserver = new MutationObserver(records => {
+          for (const record of records) if (hint.textContent.trim()) authoredFeedbackWrites.push(hint.textContent);
+        });
+        authoredHintObserver.observe(hint, { childList: true, characterData: true, subtree: true });
+        const nativeScroll = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (options) {
+          if (['submitButton', 'mediaAdviceTransferStatus'].includes(this.id)) authoredFeedbackScrolls.push({ id: this.id, options });
+          return nativeScroll.call(this, options);
+        };
+        const nativeFocus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (options) {
+          if (this.id === 'submitButton') {
+            const buttonRect = this.getBoundingClientRect(), hintRect = hint.getBoundingClientRect();
+            authoredFeedbackFocus.push({ visible: buttonRect.top >= 0 && hintRect.bottom <= innerHeight, preventScroll: options?.preventScroll });
+          }
+          return nativeFocus.call(this, options);
+        };
+      });
+      await transferWithoutReplacement(page);
+      assert.deepEqual(await highlightedFields(page), ['purchase_url', 'recommended_medium']);
+      await feedbackStructure(page);
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '', 'no premature live-region update during the brief accent');
+      assert.equal(await page.evaluate(() => authoredFeedbackWrites.length), 0);
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      const accentStyle = await page.locator('#purchase_url').evaluate(element => {
+        const style = getComputedStyle(element); return { animation: style.animationName, duration: style.animationDuration, border: style.borderColor };
+      });
+      assert.notEqual(accentStyle.animation, 'none');
+      assert.equal(accentStyle.duration, '0.7s');
+      await page.clock.runFor(350);
+      if (process.env.M4_SCREENSHOT_DIR) await page.locator('#movieForm').screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-gold-accent-${width}.png` });
+      await page.clock.runFor(349);
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+      assert.equal(await page.evaluate(() => authoredFeedbackWrites.length), 0);
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      if (width === 1280) await page.evaluate(() => {
+        const button = document.getElementById('submitButton').getBoundingClientRect();
+        window.scrollTo(0, Math.max(0, window.scrollY + button.top - innerHeight / 2));
+      });
+      await page.clock.runFor(1);
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      await feedbackVisible(page);
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(), /Пораду перенесено.*Натисніть «Зберегти зміни»/);
+      const movement = await page.evaluate(() => ({ focus: authoredFeedbackFocus, scrolls: authoredFeedbackScrolls, writes: authoredFeedbackWrites }));
+      assert.equal(movement.writes.length, 1, 'completion updates the nonempty live region exactly once');
+      assert.deepEqual(movement.focus.map(call => call.preventScroll), [true]);
+      assert.ok(movement.scrolls.length <= 1, 'automatic focus reveals Save/hint at most once');
+      if (movement.focus[0].visible) assert.equal(movement.scrolls.length, 0, 'already visible Save/hint preserves the viewport');
+      if (width === 1280) assert.equal(movement.focus[0].visible, true, 'desktop control explicitly exercises the already-visible case');
+      for (const call of movement.scrolls) assert.deepEqual(call.options, { block: 'nearest', behavior: 'instant' });
+      if (process.env.M4_SCREENSHOT_DIR) await page.locator('#movieForm').screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-compact-hint-${width}.png` });
+      await page.clock.runFor(60000);
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(), /перенесено/);
+      assert.equal(await page.evaluate(() => authoredFeedbackWrites.length), 1, 'persistent hint is not reannounced by another nonempty update');
+      await localOnly(page, state);
+    });
+
+    for (const width of [375, 1280]) await t.test(`reduced motion has immediate hint/focus and static accent / ${width}px`, async t => {
+      const { page, state } = await setup(t, width, { reducedMotion: 'reduce' });
+      await pauseClock(page); await transferWithoutReplacement(page);
+      assert.deepEqual(await highlightedFields(page), ['purchase_url', 'recommended_medium']);
+      assert.deepEqual(await accents(page).evaluateAll(fields => fields.map(field => getComputedStyle(field).animationName)), ['none', 'none']);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(), /перенесено/);
+      await feedbackStructure(page);
+      await page.clock.runFor(699); assert.equal(await accents(page).count(), 2);
+      await page.clock.runFor(1); assert.equal(await accents(page).count(), 0);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      await localOnly(page, state);
+    });
+
+    await t.test('same values receive immediate truthful hint and focus without an accent', async t => {
+      const { page, state } = await setup(t, 375, { medium: 'Apple TV / iTunes', url: href });
+      await pauseClock(page); await transferWithoutReplacement(page);
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(), /вже є у формі.*не змінено/);
+      await page.clock.runFor(1000);
+      assert.deepEqual(await highlightedFields(page), []);
+      await localOnly(page, state);
+    });
+
+    await t.test('a repeated transfer restarts only the newly changed field accent and pending focus', async t => {
+      const { page, state } = await setup(t, 375);
+      await pauseClock(page); await transferWithoutReplacement(page);
+      await page.clock.runFor(300);
+      await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
+      await eventually(page, () => !!document.querySelector('.media-advice-actions'), 'retained result should reopen');
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+      // The user clears one local field; selecting the retained exact row fills it again.
+      await page.evaluate(() => document.getElementById('purchase_url').value = '');
+      await transferWithoutReplacement(page);
+      assert.deepEqual(await highlightedFields(page), ['purchase_url']);
+      await page.clock.runFor(400);
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '', 'the cancelled first timer cannot publish the second transfer hint');
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      await page.clock.runFor(300);
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assert.equal(state.applyChecks, 2);
+      await localOnly(page, state);
+    });
+
+    for (const interaction of ['pointerdown', 'keydown', 'focusin', 'input', 'wheel', 'touchstart', 'blur', 'hidden']) await t.test(`early ${interaction} prevents delayed focus theft`, async t => {
+      const { page, state } = await setup(t, 375);
+      await pauseClock(page); await transferWithoutReplacement(page);
+      await page.clock.runFor(200);
+      await page.evaluate(interaction => {
+        const other = document.getElementById('added_by');
+        if (interaction === 'focusin') other.focus();
+        else if (interaction === 'input') { other.value = 'Authored edit'; other.dispatchEvent(new Event('input', { bubbles: true })); }
+        else if (interaction === 'blur') window.dispatchEvent(new Event('blur'));
+        else if (interaction === 'hidden') {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        } else document.dispatchEvent(new Event(interaction, { bubbles: true }));
+      }, interaction);
+      const previousFocus = await page.evaluate(() => document.activeElement.id);
+      const previousScroll = await page.evaluate(() => window.scrollY);
+      await page.clock.runFor(500);
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.evaluate(() => document.activeElement.id), previousFocus);
+      assert.notEqual(previousFocus, 'submitButton');
+      assert.equal(await page.evaluate(() => window.scrollY), previousScroll, 'cancelled automatic focus does not move the viewport after the interaction');
+      assert.match(await page.locator('#mediaAdviceTransferStatus').textContent(), /перенесено/, 'interaction cancels automatic focus, not the save reminder');
+      await localOnly(page, state);
+    });
+
+    for (const change of ['close-form', 'direct-hide', 'reset', 'group', 'user', 'reopen-form', 'reopen-advice', 'target-edit']) await t.test(`feedback cleanup on ${change} leaves no late focus`, async t => {
+      const { page, state } = await setup(t, 375);
+      await pauseClock(page); await transferWithoutReplacement(page);
+      await page.clock.runFor(200);
+      await page.evaluate(({ change, oldHref }) => {
+        if (change === 'close-form') document.getElementById('cancelEditButton').click();
+        if (change === 'direct-hide') formPanel.style.display = 'none';
+        if (change === 'reset') document.getElementById('movieForm').reset();
+        if (change === 'group') { currentGroupId = 'another-group'; mediaAdviceController.refresh(); }
+        if (change === 'user') { currentUser = { id: 'another-user' }; mediaAdviceController.refresh(); }
+        if (change === 'reopen-form') startEditMovie('authored-list');
+        if (change === 'reopen-advice') document.getElementById('mediaAdviceEntry').click();
+        if (change === 'target-edit') {
+          const input = document.getElementById('purchase_url'); input.value = oldHref; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
+        }
+      }, { change, oldHref });
+      const previousFocus = await page.evaluate(() => document.activeElement.id);
+      await page.clock.runFor(1000);
+      assert.deepEqual(await highlightedFields(page), []);
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+      assert.equal(await page.evaluate(() => document.activeElement.id), previousFocus);
+      assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
+      assert.equal(state.discoveries, 1);
+      assert.deepEqual(state.remote, []);
     });
   });

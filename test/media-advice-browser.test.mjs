@@ -392,7 +392,8 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
       await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
       assert.equal(await preview.count(),0,'adding a URL to an empty field uses the guarded direct path');
       assert.equal(await page.locator('#purchase_url').inputValue(),trackingURL);
-      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/перенесено.*Картку ще не збережено/);
+      await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Пораду перенесено.*Натисніть «Зберегти зміни»/);
       assert.equal(calls.filter(c=>c.action==='discover').length,1);
       assert.equal(await page.evaluate(()=>authoredDBWrites.length),0);
     }
@@ -441,7 +442,8 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
     await page.getByRole('button', { name: 'Перенести в картку' }).click();
     await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
     assert.equal(await page.locator('#purchase_url').inputValue(),'https://old.example');
-    assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/посилання залишено без змін/);
+    await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+    assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Попереднє посилання залишено:/);
     await page.locator('#mediaAdviceEntry').click();
     await page.locator('.media-advice-actions input[type=checkbox]').check();
     await page.getByRole('button', { name: 'Обрати', exact: true }).click();
@@ -1053,8 +1055,9 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
         await page.getByRole('button',{name:'Обрати',exact:true}).click();
         await page.waitForFunction(()=>!mediaAdviceController.dialog.open);
         assert.equal(await page.locator('.media-advice-preview').count(),0,'new-card empty fields transfer without replacement confirmation');
-        assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/перенесено.*Картку ще не збережено.*«Додати»/);
-        assert.equal(await page.locator('#mediaAdviceTransferStatus').evaluate(element=>element===document.activeElement),true);
+        await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+        assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Пораду перенесено.*Натисніть «Додати»/);
+        assert.equal(await page.locator('#mediaAdviceTransferStatus').evaluate(element=>element.previousElementSibling.id),'submitButton');
         assert.equal(await page.locator('#recommended_medium').inputValue(),'Apple TV / iTunes');
         assert.equal(await page.locator('#purchase_url').inputValue(),'https://itunes.apple.com/ua/movie/id123');
         assert.equal(await page.locator('#title').inputValue(),title);assert.equal(await page.locator('#year').inputValue(),String(year));

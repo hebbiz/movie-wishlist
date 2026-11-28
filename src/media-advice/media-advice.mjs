@@ -437,7 +437,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
       const changed = plan.changedFields.length > 0;
       if (changed) { writeForm(changes); session.applied = true; }
       close();
-      if (epoch === generation && current === session && valid()) onTransfer({ changed, preservedURL: plan.preservedURL });
+      if (epoch === generation && current === session && valid()) onTransfer({ changed, changedFields: plan.changedFields, preservedURL: plan.preservedURL });
     } finally {
       token.pending = false;
       if (trigger?.isConnected && !(selectionToken?.pending && selectionToken.trigger === trigger)) trigger.disabled = !canApply();
