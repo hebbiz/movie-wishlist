@@ -93,6 +93,7 @@ dependency PGlite supports local database-contract tests. The package exposes
 | `supabase/operations/` | scoped preflight, activation/kill-switch and recovery tools; inspect their version-specific runbooks before use |
 | `privacy/`, `terms/` | public legal pages |
 | `docs/releases/` | immutable historical release archives and prepared release notes |
+| `AGENTS.md` | practical Codex rules linked to the current Git workflow |
 | `docs/baselines/` | current repository/deployment evidence records |
 | `docs/m4-*.md` | current M4 status, dated research/operation records, cleanup inventory and physical-media handoff |
 | `.site-dist/` | generated Netlify static publish directory, not the source checkout or Functions source |
@@ -113,9 +114,10 @@ modules to maintain. Four generated forwarders also preserve the old flat
 identity files have no public compatibility URL. See the
 [rule ownership and compatibility boundaries](docs/m4-runtime-separation.md#media-advice-rule-ownership--2026-11-11).
 Their [retirement plan](docs/m4-runtime-separation.md#forwarder-retirement-plan--2026-11-14)
-requires a separate cleanup PR no earlier than 30 days after the production deploy
-of 1.4.1, a dependency review and an old-tab risk assessment; elapsed time alone
-does not establish that no old tabs remain.
+requires a separately scoped cleanup change on `develop` under the
+[current Git workflow](docs/git-workflow.md), no earlier than 30 days after the
+production deploy of 1.4.1, a dependency review and an old-tab risk assessment;
+elapsed time alone does not establish that no old tabs remain.
 
 The fourteen local media-advice study/diagnostic files have one owner directory,
 `scripts/media-advice-diagnostics/`, so the two publication tools remain visible
@@ -273,7 +275,14 @@ for the server-only values above.
 
 ## Deployment
 
-The release workflow treats `main` as production and `develop` as integration.
+`main` is the production/release branch. Development, checks, commits and pushes
+happen directly on `develop`, the sole working/integration branch. New task,
+feature or milestone branches require an explicit later owner instruction;
+ordinary work does not require a PR into `develop`. Each push may trigger a
+Netlify develop branch deploy, which must be checked for that commit. Promotion
+uses a separate `develop` → `main` release PR, candidate checks and owner approval
+before merge/production deployment.
+
 [`netlify.toml`](netlify.toml) runs `node scripts/build-site.mjs` and publishes
 only `.site-dist`. Its `develop` context first runs
 `node scripts/stamp-media-advice-build.mjs`, then the same publication build.
@@ -298,10 +307,14 @@ Database migrations and Supabase Edge Functions are deployed separately. Git
 contents and a successful build do not prove which schema, secrets, permissions
 or production code are live. Check the relevant dated execution evidence and
 target preflight before any separately authorized operation; this document is
-not permission to activate, migrate, recover or deploy.
+not permission to activate features, migrate/recover a database, deploy Supabase
+services or trigger a production deployment.
+Separate frontend deploys or Netlify contexts do not establish separate Supabase
+databases; verify the actual target and authorization before any SQL, data,
+Edge Function, secret or production-configuration operation.
 
-See [Git workflow](docs/git-workflow.md) for the branch, PR, release and rollback
-process.
+See [Git workflow](docs/git-workflow.md) and [Codex rules](AGENTS.md) for direct
+develop work, the release PR and rollback safeguards.
 
 ## Documentation
 
