@@ -25,10 +25,55 @@ test('only approved form fields, exact href, no title/status/ownership transfer'
   assert.equal(applyPreview(p, { ...form, purchase_url: 'manual-edit' }), null);
   assert.equal(applyPreview(p, { ...form, recommended_medium: 'manual-medium' }), null);
 });
-test('missing URL never silently combines new medium with old URL', () => {
+test('missing URL keeps the existing URL unless clearing is explicitly chosen', () => {
   const form = { recommended_medium: 'DVD', purchase_url: 'https://old.example/' };
-  assert.equal(makePreview(authoredRow(null), form), null);
+  const kept = makePreview(authoredRow(null), form);
+  assert.deepEqual(kept.after, { recommended_medium: 'Apple TV / iTunes', purchase_url: form.purchase_url });
+  assert.equal(kept.preservedURL, true); assert.equal(kept.chosenURL, null);
+  assert.deepEqual(kept.changedFields, ['recommended_medium']);
   assert.equal(makePreview(authoredRow(null), form, { clearMissing: true }).after.purchase_url, '');
+});
+
+test('the transfer plan distinguishes additions, exact no-ops and only actual replacements', () => {
+  const medium = 'Apple TV / iTunes', url = authoredRow().link.href, old = 'https://old.example/';
+  const cases = [
+    { before: ['', ''], changed: ['recommended_medium', 'purchase_url'], replacing: false },
+    { before: [medium, url], changed: [], replacing: false },
+    { before: ['DVD', url], changed: ['recommended_medium'], replacing: true },
+    { before: [medium, old], changed: ['purchase_url'], replacing: true },
+    { before: ['DVD', old], changed: ['recommended_medium', 'purchase_url'], replacing: true },
+    { before: ['', url], changed: ['recommended_medium'], replacing: false },
+    { before: [medium, ''], changed: ['purchase_url'], replacing: false },
+    { before: ['', old], href: null, changed: ['recommended_medium'], replacing: false, preserved: true },
+    { before: [medium, old], href: null, changed: [], replacing: false, preserved: true },
+    { before: ['DVD', old], href: 'javascript:alert(1)', changed: ['recommended_medium'], replacing: true, preserved: true },
+    { before: [medium, old], href: null, clearMissing: true, changed: ['purchase_url'], replacing: true },
+  ];
+  for (const c of cases) {
+    const before = { recommended_medium: c.before[0], purchase_url: c.before[1] };
+    const row = authoredRow(Object.hasOwn(c, 'href') ? c.href : url);
+    const plan = makePreview(row, before, { clearMissing: c.clearMissing === true });
+    assert.deepEqual(plan.changedFields, c.changed, JSON.stringify(c));
+    assert.equal(plan.replacesExisting, c.replacing, JSON.stringify(c));
+    assert.equal(plan.preservedURL, c.preserved === true, JSON.stringify(c));
+    assert.deepEqual(Object.keys(plan.after), ['recommended_medium', 'purchase_url']);
+    assert.equal(plan.after.purchase_url, plan.chosenURL ?? (c.clearMissing ? '' : before.purchase_url));
+    assert.equal(Object.isFrozen(plan.before), true); assert.equal(Object.isFrozen(plan.after), true);
+    assert.equal(Object.isFrozen(plan.changedFields), true);
+    assert.deepEqual(applyPreview(plan, before), plan.after);
+  }
+});
+
+test('a frozen selection keeps its exact literal URL even if the source row later changes', () => {
+  const row = authoredRow('https://itunes.apple.com/ua/movie/id123?at=Exact%2fValue#Anchor');
+  const form = { recommended_medium: '', purchase_url: '' }, before = { ...form };
+  const plan = makePreview(row, form), chosen = row.link.href;
+  row.link.href = chosen.replace('%2f', '%2F'); form.purchase_url = 'https://manual.example/';
+  assert.equal(plan.chosenURL, chosen); assert.equal(plan.after.purchase_url, chosen);
+  assert.deepEqual(plan.before, before); assert.equal(applyPreview(plan, form), null);
+  assert.equal(applyPreview(plan, before).purchase_url, chosen);
+  const literalDifference = makePreview(authoredRow(chosen), { recommended_medium: plan.after.recommended_medium, purchase_url: row.link.href });
+  assert.deepEqual(literalDifference.changedFields, ['purchase_url']); assert.equal(literalDifference.replacesExisting, true);
 });
 test('M4 transfers admitted tracking/referral URLs without a separate acknowledgement, preserving R1 classification and literal href', () => {
   for (const href of ['https://itunes.apple.com/ua/movie/id123?at=&at=x', 'https://tv.apple.com/ua/movie/authored/umc.cmc.authored?at=token%2F', 'https://click.justwatch.com/a?x=%2F#exact']) {
@@ -46,18 +91,19 @@ test('M4 transfers admitted tracking/referral URLs without a separate acknowledg
 
 test('compact preview labels exact same/different/added/missing URLs, never rewrites the transfer or its snapshot', () => {
   const href = 'https://itunes.apple.com/ua/movie/id123?at=&at=Exact%2fValue#Anchor';
-  for (const [current, chosen, label] of [
-    [href, href, 'Посилання вже додано'],
-    [href.replace('%2f', '%2F'), href, 'Посилання буде замінено.'],
-    ['', href, 'Посилання буде додано.'],
-    [href, null, 'Посилання буде очищено лише після підтвердження.'],
-    ['', null, 'Придатного посилання немає.'],
+  for (const [current, chosen, options, label] of [
+    [href, href, {}, 'Посилання вже додано'],
+    [href.replace('%2f', '%2F'), href, {}, 'Посилання буде замінено.'],
+    ['', href, {}, 'Посилання буде додано.'],
+    [href, null, {}, 'Поточне посилання залишиться без змін.'],
+    [href, null, { clearMissing: true }, 'Посилання буде очищено лише після підтвердження.'],
+    ['', null, {}, 'Придатного посилання немає.'],
   ]) {
-    assert.equal(linkPreview(current, chosen), label);
+    assert.equal(linkPreview(current, chosen, options), label);
     const form = { recommended_medium: 'DVD', purchase_url: current };
-    const preview = makePreview(authoredRow(chosen), form, { clearMissing: true });
+    const preview = makePreview(authoredRow(chosen), form, options);
     assert.equal(preview.before.purchase_url, current);
-    assert.equal(preview.after.purchase_url, chosen ?? '');
+    assert.equal(preview.after.purchase_url, chosen ?? (options.clearMissing ? '' : current));
     assert.equal(preview.rowId, authoredRow().id);
   }
   const empty = { recommended_medium: 'DVD', purchase_url: '' };
@@ -72,8 +118,13 @@ test('unresolved, conflicting provider, unknown platform and unsafe href cannot 
     assert.equal(transferFor(authoredRow(href)).url, null);
     assert.equal(transferFor(authoredRow(href)).link.transferable, false);
     const form = { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' };
-    assert.equal(makePreview(authoredRow(href), form), null, 'unsafe/missing URL cannot silently erase an existing link');
+    const kept = makePreview(authoredRow(href), form);
+    assert.equal(kept.after.purchase_url, form.purchase_url, 'unsafe/missing URL cannot silently erase an existing link');
+    assert.equal(kept.chosenURL, null); assert.equal(kept.preservedURL, true);
     assert.equal(makePreview(authoredRow(href), form, { clearMissing: true }).after.purchase_url, '');
+  }
+  for (const row of [{ ...authoredRow(), identityStatus: 'unresolved' }, { ...authoredRow(), providerConflict: true }, { ...authoredRow(), provider: { key: 'plex' } }]) {
+    assert.equal(makePreview(row, { recommended_medium: '', purchase_url: '' }), null, 'invalid row cannot produce a transfer plan');
   }
 });
 

@@ -111,7 +111,8 @@ test('same declared Plus card groups navigation only and keeps unknown MOTN, Sto
     }
     await button('Відкрити посилання').click(); assert.deepEqual(state.opens, [[kino.link.href, '_blank', 'noopener,noreferrer']]);
     await button('Обрати').click(); const preview = control.dialog.querySelector('.media-advice-preview').textContent;
-    assert.ok(preview.includes(kino.link.href)); assert.match(preview, /Українські субтитри: джерело повідомляє наявність/);
+    assert.ok(preview.includes(kino.link.href)); assert.match(preview, /Оновити картку\?/);
+    assert.doesNotMatch(preview, /Тип доступу:|Джерело:|Українські субтитри:/, 'compact transfer review contains fields, not source/access/language claims');
     await button('Перенести в картку').click();
     assert.deepEqual(state.output, { recommended_medium: 'Apple TV / iTunes', purchase_url: kino.link.href });
     await entry.click(); assert.equal(state.calls, 1); assert.equal(row().dataset.rowId, kino.id);
@@ -208,7 +209,8 @@ test('ordinary and diagnostic users see one accessible Apple service and selecte
     await button('Відкрити посилання').click(); assert.deepEqual(state.opens, [[href, '_blank', 'noopener,noreferrer']]);
     await button('Обрати').click();
     assert.match(control.dialog.querySelector('.media-advice-preview').textContent, /→ Apple TV \/ iTunes/);
-    assert.match(control.dialog.querySelector('.media-advice-preview').textContent, /Тип доступу: Передплата/);
+    assert.match(control.dialog.querySelector('.media-advice-preview').textContent, /Оновити картку\?/);
+    assert.doesNotMatch(control.dialog.querySelector('.media-advice-preview').textContent, /Тип доступу:|Джерело:|Українські субтитри:/);
     assert.ok(control.dialog.querySelector('.media-advice-preview').textContent.includes(href)); assert.equal(state.output, null);
     await button('Перенести в картку').click();
     assert.deepEqual(state.output, { recommended_medium: 'Apple TV / iTunes', purchase_url: href });
@@ -255,9 +257,10 @@ test('mixed Apple selector changes only the selected offer evidence and preserve
       await button('Обрати').click();
       const preview = control.dialog.querySelector('.media-advice-preview');
       assert.match(preview.textContent, /→ Apple TV \/ iTunes/);
-      assert.match(preview.textContent, selectedProduct === 'appletvplus' ? /Тип доступу: Передплата/ : /Тип доступу: Купівля/);
+      assert.match(preview.textContent, /Оновити картку\?/);
+      assert.doesNotMatch(preview.textContent, /Тип доступу:|Джерело:|Передплата|Купівля/, 'offer distinctions stay in the selector and table, outside compact transfer fields');
       assert.equal(state.output, null);
-      await button('Скасувати вибір').click();
+      await button('Назад до порад').click();
       await entry.click(); assert.equal(state.calls, 1);
       const selectedOption = control.dialog.querySelector('.media-advice-link-select').querySelectorAll('option').find(option => option.selected);
       assert.ok(selectedOption.textContent.startsWith(selectedProduct === 'appletvplus' ? 'Apple TV+ ·' : 'Apple TV Store ·'));
@@ -303,8 +306,8 @@ test('a literal Apple subscription link keeps its chosen Kino representative whi
     await button('Обрати').click();
     const preview = control.dialog.querySelector('.media-advice-preview').textContent;
     assert.match(preview, /→ Apple TV \/ iTunes/);
-    assert.match(preview, /Передплата · Apple TV\+\. Джерело: Кінобаза/);
-    assert.match(preview, /Українські субтитри: джерело повідомляє наявність/);
+    assert.match(preview, /Оновити картку\?/);
+    assert.doesNotMatch(preview, /Тип доступу:|Джерело:|Українські субтитри:/);
     assert.ok(preview.includes(href)); assert.equal(state.output, null);
     await button('Перенести в картку').click();
     assert.deepEqual(state.output, { recommended_medium: 'Apple TV / iTunes', purchase_url: href });
@@ -333,7 +336,7 @@ test('ordinary form options, save payload projection and fillForm keep subscript
   const html = await readFile(new URL('../app.html', import.meta.url), 'utf8'), app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
   const fields = Object.fromEntries(['title', 'year', 'imdb_url', 'recommended_medium', 'status', 'owned_medium', 'purchase_url', 'added_by'].map(id => [id, { value: '' }]));
   for (const id of ['recommended_medium', 'owned_medium']) {
-    const select = new RegExp(`<select id="${id}">([\\s\\S]*?)<\\/select>`).exec(html)[1];
+    const select = new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)<\\/select>`).exec(html)[1];
     const options = [...select.matchAll(/<option value="([^"]*)">/g)].map(match => match[1]);
     assert.equal(options.includes('Apple TV+'), false, 'no new medium option is introduced');
     assert.equal(options.filter(value => value === 'Apple TV / iTunes').length, 1);

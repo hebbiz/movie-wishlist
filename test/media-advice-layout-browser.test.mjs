@@ -12,6 +12,7 @@ import { buildSite } from '../scripts/build-site.mjs';
 const root = resolve(import.meta.dirname, '..');
 const baseline = '15e29db04cf536c707a7d7dfba713affd57cac2c';
 const ruleBaseline = 'a060cf6f9e2022fbdd5635623432b3684c1632a7';
+const layoutCompletionBaseline = '50703cc7c53a05b223a3072d0ceabc2af2e9efb7';
 const sharedModules = ['director-profile-diagnostics.mjs', 'media-advice-diagnostics.mjs',
   'media-link-policy.mjs', 'media-search-relevance-diagnostic.mjs'];
 const identityModules = ['director-alias-crosswalk.mjs', 'film-identity-context.mjs', 'film-release-year.mjs',
@@ -23,22 +24,22 @@ const lf = value => value.toString().replace(/\r\n/g, '\n');
 let baselineAvailable = false;
 function requireReleasedBaseline() {
   if (baselineAvailable) return;
-  for (const sha of [baseline, ruleBaseline]) {
+  for (const sha of [baseline, ruleBaseline, layoutCompletionBaseline]) {
     try { git('cat-file', '-e', `${sha}^{commit}`); }
     catch { throw Error(`Missing fixed layout Git baseline ${sha}. Run: git fetch origin ${sha}; then rerun this test. No current-code substitute or automatic fetch is used.`); }
   }
   baselineAvailable = true;
 }
 
-test('six frontend modules and app entry points equal released v1.4.0 except reviewed import paths', async () => {
+test('historical released v1.4.1 relocation preserves v1.4.0 frontend bodies except reviewed import paths', () => {
   requireReleasedBaseline();
   for (const name of modules) {
     const previous = lf(git('show', `${baseline}:assets/${name}`));
-    const current = lf(await readFile(resolve(root, 'src/media-advice', name)));
+    const current = lf(git('show', `${layoutCompletionBaseline}:src/media-advice/${name}`));
     assert.equal(current.replaceAll("from '../../shared/media-advice/", "from '../shared/"), previous, name);
   }
   for (const name of ['app.js', 'app.html']) {
-    assert.equal(lf(await readFile(resolve(root, name))).replaceAll('./src/media-advice/media-advice', './assets/media-advice'),
+    assert.equal(lf(git('show', `${layoutCompletionBaseline}:${name}`)).replaceAll('./src/media-advice/media-advice', './assets/media-advice'),
       lf(git('show', `${baseline}:${name}`)), name);
   }
 });

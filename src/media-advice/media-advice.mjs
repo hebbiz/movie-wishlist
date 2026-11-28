@@ -42,20 +42,28 @@ export function linkChoicesFor(info) {
 }
 export function makePreview(row, form, { clearMissing = false } = {}) {
   const transfer = transferFor(row);
-  if (!transfer || !transfer.url && form.purchase_url && !clearMissing) return null;
-  return { rowId: row.id, before: { ...form }, after: { recommended_medium: transfer.medium, purchase_url: transfer.url ?? '' },
-    linkKind: transfer.link.kind };
+  if (!transfer) return null;
+  const before = Object.freeze({ ...form });
+  const after = Object.freeze({ recommended_medium: transfer.medium,
+    purchase_url: transfer.url ?? (clearMissing ? '' : form.purchase_url ?? '') });
+  const changedFields = Object.freeze(Object.keys(after).filter(field => after[field] !== before[field]));
+  // Freeze the literal selected pointer before authorization, rather than
+  // rebuilding a different transfer from a mutable source row after the await.
+  return Object.freeze({ rowId: row.id, before, after, changedFields,
+    replacesExisting: changedFields.some(field => !!before[field]),
+    preservedURL: !!(!transfer.url && form.purchase_url && !clearMissing),
+    chosenURL: transfer.url, linkKind: transfer.link.kind });
 }
 export function applyPreview(preview, current) {
   return preview && Object.keys(preview.before).every(k => current[k] === preview.before[k]) ? { ...preview.after } : null;
 }
-export function linkPreview(current, chosen) {
+export function linkPreview(current, chosen, { clearMissing = false } = {}) {
   if (chosen) return current === chosen ? 'Посилання вже додано' : current ? 'Посилання буде замінено.' : 'Посилання буде додано.';
-  return current ? 'Посилання буде очищено лише після підтвердження.' : 'Придатного посилання немає.';
+  return current ? clearMissing ? 'Посилання буде очищено лише після підтвердження.' : 'Поточне посилання залишиться без змін.' : 'Придатного посилання немає.';
 }
 
 // Shared visual classes, private DOM/state. Never call another Mykola controller.
-export function createMediaAdvice({ document: doc, entry, context, readForm, writeForm, capability, preparedEntry = () => false, cachedAvailability = false, discover, validateApply = capability, canApply = () => true, validateDiagnostics, renewContext, now = Date.now }) {
+export function createMediaAdvice({ document: doc, entry, context, readForm, writeForm, capability, preparedEntry = () => false, cachedAvailability = false, discover, validateApply = capability, canApply = () => true, validateDiagnostics, renewContext, onTransfer = () => {}, now = Date.now }) {
   const dialog = doc.createElement('dialog'); dialog.className = 'media-advice-dialog';
   dialog.setAttribute('aria-label', 'Поради носіїв від Миколи'); doc.body.append(dialog);
   let session = null, generation = 0, controller = null, capabilityGeneration = 0, selectionToken = null, refreshFlight = null, entryCheck = null, diagnosticCheck = null;
@@ -320,7 +328,16 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
         if (!valid()) return invalidate(); markStale();
         doc.defaultView.open(transfer.link.href, '_blank', 'noopener,noreferrer');
       }));
-      const choose = button('Обрати', () => review(row)); choose.disabled = group.readOnly || !transfer || !canApply(); buttons.append(choose); actions.append(buttons);
+      let clearMissing;
+      if (transfer && !transfer.url && readForm().purchase_url && !group.readOnly && canApply()) {
+        const label = node('label'), check = node('input'); check.type = 'checkbox';
+        label.className = 'media-advice-clear-warning';
+        check.addEventListener('change', () => { selectionToken = null; });
+        label.append(check, doc.createTextNode('Явно очистити попереднє посилання. Нового придатного посилання немає.'));
+        actions.append(label); clearMissing = check;
+      }
+      const choose = button('Обрати', event => review(row, { clearMissing: clearMissing?.checked === true }, event?.currentTarget));
+      choose.disabled = group.readOnly || !transfer || !canApply(); buttons.append(choose); actions.append(buttons);
       if (!canApply()) actions.append(node('p', 'Поради доступні для перегляду. Для перенесення в картку потрібні права додавання або редагування цієї групи.'));
     }
     for (const info of groups) {
@@ -404,43 +421,62 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     diagnosticBubble();
     if (hadFocus) header.querySelector('button').focus({ preventScroll: true });
   }
-  function review(row) {
+  async function applySelection(plan, token, trigger) {
+    if (token !== selectionToken || token.pending) return;
+    token.pending = true; token.trigger = trigger;
+    if (trigger) trigger.disabled = true;
+    const epoch = generation, c = context(), current = session;
+    try {
+      let permitted = false; try { permitted = await validateApply(c); } catch {}
+      markStale();
+      if (epoch !== generation || token !== selectionToken || !dialog.open || !valid() || current !== session) return;
+      if (!canApply() || !normalizeMediaCapabilities(permitted).mykola_media_advice) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
+      updateAccess(permitted);
+      const changes = applyPreview(plan, readForm());
+      if (!changes) return returnToChat('Поля змінилися. Оберіть варіант повторно.');
+      const changed = plan.changedFields.length > 0;
+      if (changed) { writeForm(changes); session.applied = true; }
+      close();
+      if (epoch === generation && current === session && valid()) onTransfer({ changed, preservedURL: plan.preservedURL });
+    } finally {
+      token.pending = false;
+      if (trigger?.isConnected && !(selectionToken?.pending && selectionToken.trigger === trigger)) trigger.disabled = !canApply();
+    }
+  }
+  function review(row, { clearMissing = false } = {}, trigger) {
     if (!valid()) return invalidate(); markStale();
+    if (selectionToken?.pending) return;
     if (!canApply()) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
-    const before = readForm(), transfer = transferFor(row);
-    if (!transfer) return;
+    const plan = makePreview(row, readForm(), { clearMissing });
+    if (!plan) return;
     tell('');
     const token = selectionToken = {}; session.chatScroll = dialog.scrollTop;
     viewReturnFocus = doc.activeElement;
+    if (!plan.replacesExisting && !session.stale) {
+      tell('Перевіряю доступ перед перенесенням…');
+      return applySelection(plan, token, trigger);
+    }
     preview?.remove(); diagnostics.hidden = true; chat.hidden = true;
     preview = node('section'); preview.className = 'media-advice-preview';
-    preview.append(node('h3', 'Перевірте зміни'), node('p', `Рекомендований носій: ${before.recommended_medium || '—'} → ${transfer.medium}`), node('p', linkPreview(before.purchase_url, transfer.url)), node('p', 'Статус, придбаний носій, назва, рік і автор не змінюються. Збереження — звичайною кнопкою форми.'));
-    if (['apple', 'appletvplus'].includes(row.provider?.key)) {
-      const presented = presentMediaRow(row), group = groupMediaRows([row])[0];
-      const selectedInfo = presentMediaGroup(group, { filmId: session.result?.film?.id, selectedRow: row });
-      const product = row.provider.key === 'appletvplus' ? 'Apple TV+' : 'Apple TV Store';
-      preview.append(node('p', `Тип доступу: ${presented.accessLabel} · ${product}. Джерело: ${presented.sourceLabel}.`));
-      preview.append(node('p', selectedInfo.comparison.audio.label), node('p', selectedInfo.comparison.subtitles.label));
+    preview.append(node('h3', plan.replacesExisting ? 'Оновити картку?' : 'Перевірте актуальність'));
+    if (plan.changedFields.includes('recommended_medium')) {
+      const medium = node('p', `Рекомендований носій: ${plan.before.recommended_medium || '—'} → ${plan.after.recommended_medium}`);
+      medium.dataset.transferField = 'recommended_medium'; preview.append(medium);
     }
-    if (before.purchase_url || transfer.url) {
+    if (plan.changedFields.includes('purchase_url')) {
+      const url = node('p', plan.chosenURL ? linkPreview(plan.before.purchase_url, plan.chosenURL)
+        : 'Поточне посилання буде очищено. Нового придатного посилання немає.');
+      url.dataset.transferField = 'purchase_url'; preview.append(url);
       const details = node('details'); details.className = 'media-advice-preview-links';
-      details.append(node('summary', 'Повні адреси'), node('p', `Зараз: ${before.purchase_url || 'відсутнє'}`), node('p', `Обране: ${transfer.url || 'відсутнє'}`)); preview.append(details);
+      details.append(node('summary', 'Повні адреси'), node('p', `Зараз: ${plan.before.purchase_url || 'відсутнє'}`), node('p', `Обране: ${plan.after.purchase_url || 'відсутнє'}`)); preview.append(details);
     }
+    if (!plan.changedFields.length) preview.append(node('p', 'Обрані значення вже є у формі. Поля не зміняться.'));
     if (session.stale) preview.append(node('p', 'Це попередні результати. Перевірте актуальність пропозиції перед збереженням.'));
-    let clearMissing = false;
-    if (!transfer.url && before.purchase_url) { const label = node('label'), check = node('input'); check.type = 'checkbox'; check.addEventListener('change', () => clearMissing = check.checked); label.append(check, doc.createTextNode('Явно очистити попереднє посилання.')); preview.append(label); }
-    const apply = button('Перенести в картку', async () => {
-      const epoch = generation, c = context(); apply.disabled = true;
-      let permitted = false; try { permitted = await validateApply(c); } catch {}
-      markStale();
-      if (epoch !== generation || token !== selectionToken || !dialog.open || !valid()) return;
-      if (!canApply() || !normalizeMediaCapabilities(permitted).mykola_media_advice) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
-      updateAccess(permitted);
-      const changes = applyPreview(makePreview(row, before, { clearMissing }), readForm());
-      if (!changes) return returnToChat('Поля змінилися або очищення не підтверджено. Оберіть варіант повторно.');
-      writeForm(changes); session.applied = true; close();
-    });
-    preview.append(apply, button('Скасувати вибір', () => returnToChat())); dialog.append(preview); dialog.scrollTop = 0;
+    const apply = button('Перенести в картку', () => applySelection(plan, token, apply));
+    apply.className = 'media-advice-preview-primary';
+    const buttons = node('div'); buttons.className = 'media-advice-preview-actions';
+    buttons.append(apply, button('Назад до порад', () => returnToChat()));
+    preview.append(buttons); dialog.append(preview); dialog.scrollTop = 0;
     const heading = preview.querySelector('h3'); heading.tabIndex = -1; heading.focus({ preventScroll: true });
   }
   function editingAccessChanged() {

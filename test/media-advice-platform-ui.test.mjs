@@ -15,7 +15,7 @@ class Element {
   replaceChildren(...items) { this.textContent = ''; this.append(...items); }
   remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   setAttribute(key, value) { this.attributes[key] = value; } addEventListener(key, callback) { (this.listeners[key] ??= []).push(callback); }
-  async click() { for (const callback of this.listeners.click ?? []) await callback({}); } focus() {} closest(selector) { return selector.startsWith('.') && this.className?.split(' ').includes(selector.slice(1)) ? this : this.parent?.closest(selector) ?? null; }
+  async click() { for (const callback of this.listeners.click ?? []) await callback({ currentTarget: this, target: this }); } focus() {} closest(selector) { return selector.startsWith('.') && this.className?.split(' ').includes(selector.slice(1)) ? this : this.parent?.closest(selector) ?? null; }
   showModal() { this.open = true; } close() { this.open = false; for (const callback of this.listeners.close ?? []) callback({}); }
   contains(element) { return element === this || this.children.some(child => child.contains?.(element)); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
@@ -98,6 +98,131 @@ test('editing-role changes preserve a one-shot result and reject a late previous
   editable = true; h.control.editingAccessChanged();
   assert.equal(h.button('Обрати').disabled, false);
   assert.equal(h.state.calls, 1);
+});
+
+test('fresh additions and exact no-ops use authorization without a replacement screen or another discovery', async t => {
+  for (const same of [false, true]) await t.test(same ? 'same values' : 'empty form', async t => {
+    const original = ownBlock('apple'), form = { recommended_medium: same ? services.apple[1] : '', purchase_url: same ? original.link.href : '' };
+    let writes = 0, checks = 0, h;
+    const transferred = [];
+    h = await harness(t, [original], {}, true, form, {
+      validateApply: async () => { checks++; return true; },
+      writeForm: fields => { writes++; Object.assign(form, fields); },
+      onTransfer: info => transferred.push({ ...info, dialogOpen: h.control.dialog.open }),
+    });
+    await h.button('Обрати').click();
+    assert.equal(h.control.dialog.querySelector('.media-advice-preview'), null);
+    assert.equal(h.control.dialog.open, false); assert.equal(checks, 1);
+    assert.equal(writes, same ? 0 : 1);
+    assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: original.link.href });
+    assert.deepEqual(transferred, [{ changed: !same, preservedURL: false, dialogOpen: false }]);
+    await h.entry.click(); assert.equal(h.control.dialog.open, true); assert.equal(h.state.calls, 1);
+  });
+});
+
+test('compact replacement confirmation lists only the fields that actually change', async t => {
+  const original = ownBlock('apple');
+  for (const [name, form, expected] of [
+    ['medium only', { recommended_medium: 'DVD', purchase_url: original.link.href }, ['recommended_medium']],
+    ['URL only', { recommended_medium: services.apple[1], purchase_url: 'https://manual.example/' }, ['purchase_url']],
+    ['both', { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' }, ['recommended_medium', 'purchase_url']],
+  ]) await t.test(name, async t => {
+    const h = await harness(t, [original], {}, true, form);
+    await h.button('Обрати').click();
+    const preview = h.control.dialog.querySelector('.media-advice-preview');
+    assert.equal(preview.querySelector('h3').textContent, 'Оновити картку?');
+    assert.deepEqual(preview.querySelectorAll('p').filter(p => p.dataset.transferField).map(p => p.dataset.transferField), expected);
+    assert.equal(preview.querySelectorAll('details').length, expected.includes('purchase_url') ? 1 : 0);
+    assert.doesNotMatch(preview.textContent, /Тип доступу:|Джерело:|PRICE_SENTINEL|Українські субтитри:/);
+    await h.button('Назад до порад').click();
+    assert.equal(h.control.dialog.querySelector('.media-advice-preview'), null); assert.equal(h.state.output, null);
+    assert.equal(h.state.calls, 1);
+  });
+});
+
+test('missing and unsafe selected links keep an old link on the fast path and offer explicit clearing separately', async t => {
+  for (const href of [null, 'javascript:alert(1)']) await t.test(href === null ? 'missing' : 'unsafe', async t => {
+    const original = ownBlock('apple'); original.link.href = href;
+    const form = { recommended_medium: '', purchase_url: 'https://manual.example/EXACT%2f#Keep' };
+    let writes = 0;
+    const transferred = [];
+    const h = await harness(t, [original], {}, true, form, {
+      writeForm: fields => { writes++; Object.assign(form, fields); }, onTransfer: info => transferred.push(info),
+    });
+    const checkbox = () => h.control.dialog.querySelector('.media-advice-actions').querySelector('input');
+    assert.ok(checkbox()); assert.equal(checkbox().checked === true, false);
+    await h.button('Обрати').click();
+    assert.equal(h.control.dialog.querySelector('.media-advice-preview'), null);
+    assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: 'https://manual.example/EXACT%2f#Keep' });
+    assert.deepEqual(transferred, [{ changed: true, preservedURL: true }]); assert.equal(writes, 1);
+    await h.entry.click();
+    checkbox().checked = true; for (const callback of checkbox().listeners.change) callback();
+    await h.button('Обрати').click();
+    const preview = h.control.dialog.querySelector('.media-advice-preview');
+    assert.equal(preview.querySelector('h3').textContent, 'Оновити картку?');
+    assert.deepEqual(preview.querySelectorAll('p').filter(p => p.dataset.transferField).map(p => p.dataset.transferField), ['purchase_url']);
+    assert.match(preview.textContent, /буде очищено/); assert.equal(form.purchase_url, 'https://manual.example/EXACT%2f#Keep');
+    await h.button('Перенести в картку').click();
+    assert.deepEqual(form, { recommended_medium: services.apple[1], purchase_url: '' }); assert.equal(writes, 2);
+    assert.deepEqual(transferred[1], { changed: true, preservedURL: false }); assert.equal(h.state.calls, 1);
+  });
+});
+
+test('pending fast transfer retains cancellation, context, fields, permissions, expiry and duplicate-click guards', async t => {
+  for (const mode of ['close', 'form edit', 'context', 'rights', 'denied capability', 'refresh', 'expiry', 'duplicate', 'row mutation']) await t.test(mode, async t => {
+    const row = ownBlock('apple'), chosen = row.link.href, form = { recommended_medium: '', purchase_url: '' };
+    const c = { userId: 'u', groupId: 'g', imdbId: 'tt1234567', formSession: 's' };
+    let resolveApply, checks = 0, writes = 0, clock = 0, editable = true;
+    const transferred = [];
+    const h = await harness(t, [row], {}, true, form, { context: () => c, now: () => clock, canApply: () => editable,
+      validateApply: () => { checks++; return new Promise(resolve => { resolveApply = resolve; }); },
+      writeForm: fields => { writes++; Object.assign(form, fields); }, onTransfer: info => transferred.push(info),
+    });
+    const choose = h.button('Обрати'), pending = choose.click();
+    assert.equal(typeof resolveApply, 'function'); assert.equal(choose.disabled, true);
+    if (mode === 'close') await h.button('← До картки').click();
+    if (mode === 'form edit') form.purchase_url = 'https://manual.example/';
+    if (mode === 'context') c.formSession = 'new';
+    if (mode === 'rights') editable = false;
+    if (mode === 'refresh') await h.control.refresh();
+    if (mode === 'expiry') clock = 30 * 60 * 1000;
+    if (mode === 'duplicate') { await choose.click(); assert.equal(checks, 1, 'duplicate does not start parallel authorization'); }
+    if (mode === 'row mutation') row.link.href = 'https://itunes.apple.com/ua/movie/id999?other=SOURCE';
+    resolveApply(mode !== 'denied capability'); await pending;
+    const allowed = ['duplicate', 'row mutation'].includes(mode);
+    assert.equal(writes, allowed ? 1 : 0); assert.equal(transferred.length, allowed ? 1 : 0);
+    assert.equal(form.purchase_url, allowed ? chosen : mode === 'form edit' ? 'https://manual.example/' : '');
+    assert.equal(h.state.calls, 1);
+    if (mode === 'expiry') {
+      assert.equal(h.control.dialog.querySelector('.media-advice-stale').hidden, false);
+      await h.button('Обрати').click();
+      assert.equal(h.control.dialog.querySelector('.media-advice-preview').querySelector('h3').textContent, 'Перевірте актуальність');
+      assert.match(h.control.dialog.querySelector('.media-advice-preview').textContent, /попередні результати/);
+      assert.equal(checks, 1, 'stale fast-path candidate must be reviewed before a new apply check');
+    }
+  });
+});
+
+test('changing the selected service during fast authorization rejects the old response and retains the newly chosen exact URL', async t => {
+  const apple = ownBlock('apple'), prime = ownBlock('prime'), form = { recommended_medium: '', purchase_url: '' };
+  const pendingChecks = [], transfers = [];
+  let writes = 0;
+  const h = await harness(t, [apple, prime], {}, true, form, {
+    validateApply: () => new Promise(resolve => pendingChecks.push(resolve)),
+    writeForm: fields => { writes++; Object.assign(form, fields); }, onTransfer: info => transfers.push(info),
+  });
+  const first = h.button('Обрати').click();
+  assert.equal(pendingChecks.length, 1);
+  await h.control.dialog.querySelectorAll('button').find(button => button.attributes['aria-label'] === 'Prime Video').click();
+  const second = h.button('Обрати').click();
+  assert.equal(pendingChecks.length, 2);
+  pendingChecks[0](true); await first;
+  assert.equal(writes, 0); assert.equal(h.control.dialog.open, true); assert.deepEqual(transfers, []);
+  assert.equal(h.button('Обрати').disabled, true, 'a late first response cannot enable the newer pending action');
+  pendingChecks[1](true); await second;
+  assert.equal(writes, 1); assert.equal(h.control.dialog.open, false);
+  assert.deepEqual(form, { recommended_medium: services.prime[1], purchase_url: prime.link.href });
+  assert.deepEqual(transfers, [{ changed: true, preservedURL: false }]); assert.equal(h.state.calls, 1);
 });
 
 test('cached basic availability preserves a fresh-result diagnostic affordance but does not reveal it before a fresh check', async t => {
@@ -278,7 +403,7 @@ test('all six services have one accessible comparison with scoped symbols, no pr
     await button('Відкрити посилання').click();
     assert.deepEqual(state.opens, [[services[key][2], '_blank', 'noopener,noreferrer']]);
     assert.equal(state.calls, 1); assert.equal(state.output, null);
-    await button('Обрати').click(); assert.match(control.dialog.textContent, /Перевірте зміни/); assert.equal(state.output, null);
+    await button('Обрати').click(); assert.match(control.dialog.textContent, /Оновити картку\?/); assert.equal(state.output, null);
     await button('Перенести в картку').click();
     assert.deepEqual(state.output, { recommended_medium: services[key][1], purchase_url: services[key][2] });
     assert.equal(state.calls, 1); assert.equal(JSON.stringify(original), before);
@@ -472,7 +597,7 @@ test('Netflix catalogue never substitutes for missing or unsafe film URL; cleari
     for (const diagnostics of [false, true]) {
       const capabilities = { mykola_media_advice: true, mykola_media_advice_diagnostics: diagnostics };
       const response = diagnostics ? { ...result, capabilities } : productMediaResult(result, capabilities);
-      const { control, state, button } = await harness(t, response.rows, response, capabilities, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/kept' });
+      const { control, state, button, entry } = await harness(t, response.rows, response, capabilities, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/kept' });
       const rows = control.dialog.querySelectorAll('.media-advice-row');
       const netflixRow = rows.find(row => row.dataset.providerKey === 'netflix');
       assert.deepEqual(netflixRow.querySelectorAll('.media-advice-symbol').map(symbol => symbol.textContent), ['?', '?', '?']);
@@ -480,12 +605,20 @@ test('Netflix catalogue never substitutes for missing or unsafe film URL; cleari
       await netflixRow.querySelector('button').click();
       assert.equal(button('Відкрити посилання'), undefined);
       assert.match(control.dialog.querySelector('.media-advice-actions').textContent, /Придатного посилання немає/);
+      const check = control.dialog.querySelector('.media-advice-actions').querySelector('input');
+      assert.ok(check); assert.equal(check.checked === true, false, 'clearing is an explicit advice action, never the default');
       await button('Обрати').click();
-      assert.match(control.dialog.querySelector('.media-advice-preview').textContent, /Явно очистити попереднє посилання/);
-      assert.equal(state.output, null); await button('Перенести в картку').click(); assert.equal(state.output, null);
+      assert.equal(control.dialog.querySelector('.media-advice-preview').querySelectorAll('p').some(p => p.dataset.transferField === 'purchase_url'), false,
+        'unchanged retained URL is not presented as a replacement');
+      assert.equal(state.output, null); await button('Перенести в картку').click();
+      assert.deepEqual(state.output, { recommended_medium: 'Netflix', purchase_url: 'https://manual.example/kept' });
+      // Reopen the retained result and choose clearing as a separate user action.
+      // The minimal harness keeps the authored original form values.
+      await entry.click();
+      const clear = control.dialog.querySelector('.media-advice-actions').querySelector('input');
+      assert.ok(clear);
+      clear.checked = true; for (const callback of clear.listeners.change) callback();
       await button('Обрати').click();
-      const check = control.dialog.querySelector('.media-advice-preview').querySelector('input');
-      check.checked = true; for (const callback of check.listeners.change) callback();
       await button('Перенести в картку').click();
       assert.deepEqual(state.output, { recommended_medium: 'Netflix', purchase_url: '' });
       assert.deepEqual(state.opens, []); assert.equal(state.calls, 1);

@@ -4186,6 +4186,13 @@ body.invite-page.app-ready .container {
 .media-advice-diagnostics > button { margin-right: 8px; }
 .media-advice-preview { padding-top: 12px; }
 .media-advice-preview button { margin-right: 8px; }
+.media-advice-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.media-advice-preview-actions button { margin: 0; }
+.media-advice-dialog .media-advice-preview-primary { color: #161616; background: #d6b25e; border: 1px solid #d6b25e; }
+.media-advice-preview-actions button:not(.media-advice-preview-primary) { color: #f4f4f4; background: #2c2c2c; border: 1px solid #6a6a6a; }
+.media-advice-clear-warning { color: #e1c680; font-size: 13px; }
+.media-advice-transfer-status { box-sizing: border-box; padding: 12px; margin: 12px 0; border: 2px solid #8c9c69; border-radius: 10px; background: #23291e; color: #eff5de; line-height: 1.5; overflow-wrap: anywhere; }
+.media-advice-transfer-status:focus { outline: 3px solid #d8bf7e; outline-offset: 3px; }
 @media (min-width: 481px) {
   .media-advice-dialog .media-advice-service-select { display: grid; grid-template-columns: 46px minmax(0, 1fr); width: 100%; text-align: left; }
   .media-advice-icon-slot { grid-column: 1; grid-row: 1; justify-self: center; }

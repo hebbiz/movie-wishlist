@@ -108,10 +108,10 @@ test('One Apple TV / iTunes real app form: mixed offer selection, own tracks, pr
     assert.match(await page.locator('.media-advice-actions').innerText(), /Обраний сервіс: Apple TV \/ iTunes/);
     assert.doesNotMatch(await page.locator('.media-advice-actions').innerText(), /Тип доступу:|Джерело:/);
     assert.match(await page.locator('.media-advice-link-select option:checked').innerText(), /Apple TV Store · Купівля · TMDb \/ JustWatch/);
-    const previewAndApply = async (expectedURL, expectedAccess) => {
+    const previewAndApply = async expectedURL => {
       await page.getByRole('button', { name: 'Обрати', exact: true }).click();
-      assert.match(await page.locator('.media-advice-preview').innerText(), /→ Apple TV \/ iTunes/);
-      assert.ok((await page.locator('.media-advice-preview').innerText()).includes(`Тип доступу: ${expectedAccess}`));
+      assert.equal(await page.locator('.media-advice-preview h3').innerText(), 'Оновити картку?');
+      assert.doesNotMatch(await page.locator('.media-advice-preview').innerText(), /Тип доступу:|Джерело:|Українське аудіо:|Українські субтитри:/);
       await page.getByText('Повні адреси', { exact: true }).click();
       assert.ok((await page.locator('.media-advice-preview').innerText()).includes(expectedURL));
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
@@ -121,12 +121,12 @@ test('One Apple TV / iTunes real app form: mixed offer selection, own tracks, pr
       assert.equal(await page.locator('#purchase_url').inputValue(), expectedURL);
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0, 'apply changes only form fields, never Save');
     };
-    await previewAndApply(store.link.href, 'Купівля');
+    await previewAndApply(store.link.href);
     await page.locator('#mediaAdviceEntry').click();
     assert.equal(discoveries, 1);
     await selectOffer('Apple TV+');
     assert.deepEqual(await page.locator('[data-provider-key="apple"] td').allTextContents(), ['◐', '?', '+']);
-    await previewAndApply(href, 'Передплата');
+    await previewAndApply(href);
     assert.deepEqual(await page.evaluate(() => [document.querySelector('#status').value, document.querySelector('#owned_medium').value, activeAdviceRoom.id, mykolaChat.textContent]), ['wishlist', '', 'KEEP', 'SOCIAL HISTORY']);
     await page.locator('#mediaAdviceEntry').click();
     assert.equal(discoveries, 1);

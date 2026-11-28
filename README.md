@@ -160,12 +160,13 @@ production readiness. These commands do not install or migrate a Supabase projec
 
 ### Build and test commands
 
-The root of `test/` retains the same 83 Node test entry files and 12 authored
+The root of `test/` contains 84 Node test entry files and 12 authored
 fixture modules. `test/build/` contains one Node test file; `test/recovery/`
 contains three Node test files and four Windows PowerShell test scripts. The
 former `tests/` directory has no aliases or wrappers. The unchanged `test:m4`
-command uses the nonrecursive `test/*.test.mjs` selection, so it still selects
-exactly the same 83 root entry files and excludes both nested suites. See the
+command uses the nonrecursive `test/*.test.mjs` selection, so it selects
+the 84 root entry files, including the transfer UX browser suite, and excludes
+both nested suites. See the
 [current test inventory](docs/m4-runtime-separation.md#current-test-layout--2026-11-14)
 for canonical paths and the distinction from historical commands.
 
@@ -180,6 +181,7 @@ for canonical paths and the distinction from historical commands.
 | `pwsh -NoProfile -File test/recovery/recovery-password-prompt.test.ps1` | Windows-only authored credential/ACL handling test; no real credentials or database connection. |
 | `pwsh -NoProfile -File test/recovery/recovery-password-prompt.native.test.ps1` | Explicit opt-in native Windows test: starts an empty local PostgreSQL 17 cluster and executes SQL. Requires the already-installed PG 17.11 binaries at the path declared in that script. Outside this no-SQL layout verification; not a target-database restore or an installer. |
 | `node --test --test-concurrency=1 test/media-advice-browser.test.mjs test/media-advice-apple-subscription-browser.test.mjs` | Controlled browser scenarios; set `PLAYWRIGHT_MODULE_PATH` to an existing Playwright module and optionally `PLAYWRIGHT_CHANNEL` for an installed browser. These fixtures are not live source checks or a physical iPhone test. |
+| `node --test test/media-advice-transfer-browser.test.mjs` | Local real-form transfer scenarios at mobile/desktop widths, with the same Playwright prerequisites above. Auth/source responses are authored; external requests and database writes are blocked. |
 | `node --test --test-concurrency=1 test/media-advice-runtime-parity.test.mjs test/media-advice-fixture-parity.test.mjs test/media-advice-history.test.mjs` | Frozen baseline and fixture/history checks; the pinned historical Git objects must exist locally. |
 | `node --test test/m4-diagnostics-layout.test.mjs` | Fixed-body relocation parity for all fourteen diagnostic tools, canonical paths/no wrappers and root build tools; nine importable Node tools plus the CLI-only pilot refusal and mocked wrong-commit/dirty-source guards. No live source requests or database checks. |
 
@@ -198,15 +200,19 @@ git fetch origin 42b4b849d77281e1660701500c7bba9e6ec44b02
 node --test test/media-advice-runtime-parity.test.mjs
 ```
 
-Frontend/rule relocation parity and the retained-document browser fixture need
-**both** pinned Git objects: the released v1.4.0 baseline
+Historical frontend/rule relocation parity and the retained-document browser
+fixture need **three** pinned Git objects: the released v1.4.0 baseline
 `15e29db04cf536c707a7d7dfba713affd57cac2c` and the post-#245, pre-rule-separation
-baseline `a060cf6f9e2022fbdd5635623432b3684c1632a7`. If either is missing,
+baseline `a060cf6f9e2022fbdd5635623432b3684c1632a7`, plus the completed v1.4.1
+layout at `50703cc7c53a05b223a3072d0ceabc2af2e9efb7`. The strict path-only
+comparison uses that released layout; current transfer behavior is tested by
+the current controller and browser scenarios. If any object is missing,
 explicitly fetch it before rerunning:
 
 ```sh
 git fetch origin 15e29db04cf536c707a7d7dfba713affd57cac2c
 git fetch origin a060cf6f9e2022fbdd5635623432b3684c1632a7
+git fetch origin 50703cc7c53a05b223a3072d0ceabc2af2e9efb7
 node --test test/media-advice-layout-browser.test.mjs
 ```
 

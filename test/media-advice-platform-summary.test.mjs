@@ -71,7 +71,9 @@ test('missing or unadmitted source URLs cannot establish the interpretation or b
   for (const href of [null, '/relative', 'http://itunes.apple.com/ua/movie/id123', 'https://click.justwatch.com.evil.example/a', 'https://itunes.apple.com/search?q=authored']) {
     const original = block('apple'), changed = { ...original, link: { href }, kinobazaLocalization: { ...original.kinobazaLocalization, href } };
     const info = view([changed], { filmId }); assert.equal(info.inferred, false); assert.equal(info.kinobaza.applied, false);
-    assert.equal(makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' }), null);
+    const preview = makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' });
+    assert.equal(preview.chosenURL, null); assert.equal(preview.preservedURL, true);
+    assert.equal(preview.after.purchase_url, 'https://manual.example/', 'unadmitted source URL never replaces the current form URL');
   }
 });
 

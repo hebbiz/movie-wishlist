@@ -56,7 +56,7 @@ test('pending authorization cannot apply a revoked selection token', { skip: !pr
     assert.ok(addresses.includes('https://click.justwatch.com/a?authored=%2F&ref=EXACT'));
     await page.getByRole('button', { name: 'Перенести в картку' }).click();
     await page.waitForFunction(() => typeof releaseApply === 'function');
-    if (mode === 'cancel' || mode === 'new-selection') await page.getByRole('button', { name: 'Скасувати вибір' }).click();
+    if (mode === 'cancel' || mode === 'new-selection') await page.getByRole('button', { name: 'Назад до порад' }).click();
     if (mode === 'escape') await page.keyboard.press('Escape');
     if (mode === 'close') await page.evaluate(() => control.dialog.close());
     if (mode === 'new-selection') await page.getByRole('button', { name: 'Обрати', exact: true }).click();

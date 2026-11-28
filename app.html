@@ -278,7 +278,7 @@
         </select>
 
         <div id="recommendedMediumGroup">
-          <select id="recommended_medium">
+          <select id="recommended_medium" aria-label="Рекомендований носій">
             <option value="">Рекомендований носій</option>
             <option value="4K UHD Blu-ray">4K UHD Blu-ray</option>
             <option value="Blu-ray">Blu-ray</option>
@@ -315,6 +315,7 @@
           <label id="purchaseLabel" for="purchase_url">Де купити / рекомендоване посилання</label>
           <input id="purchase_url" type="url" placeholder="https://..." />
         </div>
+        <p id="mediaAdviceTransferStatus" class="media-advice-transfer-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" hidden></p>
         <button id="mediaAdviceEntry" class="media-advice-entry" type="button" hidden>
           <span aria-hidden="true">▤</span> Поради Миколи
         </button>

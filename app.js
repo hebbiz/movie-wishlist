@@ -286,7 +286,32 @@ function newMediaAdviceFormSession() {
 let mediaAdviceFormSession = newMediaAdviceFormSession();
 let mediaAdviceEstablished = null;
 
+function clearMediaAdviceTransferStatus() {
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  status.textContent = ''; status.hidden = true;
+}
+
+function showMediaAdviceTransferStatus({ changed, preservedURL }) {
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  const label = submitButton.textContent.trim();
+  const save = /^(Додати|Зберегти(?: зміни)?)$/.test(label)
+    ? `Натисніть «${label}», щоб зберегти картку.` : 'Збережіть картку звичайною кнопкою форми.';
+  status.textContent = changed ? `Пораду перенесено у форму. Картку ще не збережено. ${save}`
+    : 'Обрані значення вже є у формі. Поля не змінено.';
+  if (preservedURL) status.textContent += ' Поточне посилання залишено без змін: придатного нового посилання немає.';
+  // Non-wishlist cards normally hide the recommended-medium editor. Reveal
+  // the actual transferred fields without changing status or owned medium.
+  recommendedMediumGroup.style.display = 'block';
+  document.getElementById('purchaseGroup').style.display = 'block';
+  status.hidden = false; status.focus();
+}
+
+for (const id of ['recommended_medium', 'purchase_url']) for (const event of ['input', 'change']) {
+  document.getElementById(id).addEventListener(event, clearMediaAdviceTransferStatus);
+}
+
 function invalidateMediaAdvice() {
+  clearMediaAdviceTransferStatus();
   mediaAdviceFormSession = newMediaAdviceFormSession();
   mediaAdviceEstablished = null;
   mediaAdviceController?.invalidate();
@@ -435,6 +460,7 @@ import("./src/media-advice/media-advice.mjs").then(({ createMediaAdvice }) => {
     document, entry: document.getElementById("mediaAdviceEntry"), context: mediaAdviceContext,
     readForm: () => ({ recommended_medium: document.getElementById("recommended_medium").value, purchase_url: document.getElementById("purchase_url").value }),
     writeForm: fields => { for (const [key, value] of Object.entries(fields)) document.getElementById(key).value = value; },
+    onTransfer: showMediaAdviceTransferStatus,
     capability: c => mediaAdviceAccessPreparation?.peek(c) === true,
     cachedAvailability: true,
     preparedEntry: c => mediaAdviceAccessPreparation?.peek(c) === true,
