@@ -287,34 +287,35 @@ let mediaAdviceFormSession = newMediaAdviceFormSession();
 let mediaAdviceEstablished = null;
 let mediaAdviceTransferFeedback = null;
 
-function clearMediaAdviceTransferStatus() {
+function stopMediaAdviceTransferEffects() {
   const feedback = mediaAdviceTransferFeedback;
   mediaAdviceTransferFeedback = null;
   if (feedback) {
     clearTimeout(feedback.timer);
+    clearTimeout(feedback.hintTimer);
     if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
     feedback.events.abort(); feedback.observer.disconnect();
     for (const field of feedback.fields) field.classList.remove('media-advice-transferred-field');
   }
-  const status = document.getElementById('mediaAdviceTransferStatus');
-  status.textContent = '';
+  document.getElementById('mediaAdviceTransferStatus').classList.remove('is-pending', 'is-revealing');
 }
 
-function revealMediaAdviceTransferFields(fields, message) {
+function clearMediaAdviceTransferStatus() {
+  stopMediaAdviceTransferEffects();
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  status.textContent = ''; status.classList.remove('is-success');
+  document.getElementById('mediaAdviceTransferAnnouncement').textContent = '';
+}
+
+function revealMediaAdviceTransferFields(fields) {
   const rects = fields.map(field => field.getBoundingClientRect());
   const viewport = window.visualViewport;
   const visibleTop = (viewport?.offsetTop ?? 0) + 12;
   const visibleBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 12;
   let top = Math.min(...rects.map(rect => rect.top)), bottom = Math.max(...rects.map(rect => rect.bottom));
-  // Measure the future hint without publishing another live-region message.
+  // The invisible visual hint already occupies its final wrapped height.
   const status = document.getElementById('mediaAdviceTransferStatus');
-  const measure = document.createElement('p'); measure.className = status.className;
-  measure.setAttribute('aria-hidden', 'true'); measure.textContent = message;
-  Object.assign(measure.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none', width: `${status.getBoundingClientRect().width}px` });
-  movieForm.append(measure);
-  const hintHeight = measure.getBoundingClientRect().height; measure.remove();
-  const futureBottom = Math.max(bottom, submitButton.getBoundingClientRect().bottom +
-    parseFloat(getComputedStyle(submitButton).marginBottom) + hintHeight);
+  const futureBottom = Math.max(bottom, status.getBoundingClientRect().bottom);
   // Prefer one reveal for fields + Save + hint. A short viewport first shows
   // the changed fields, rather than spending their whole accent offscreen.
   if (futureBottom - top <= visibleBottom - visibleTop) bottom = futureBottom;
@@ -337,8 +338,15 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
   document.getElementById('purchaseGroup').style.display = 'block';
   const fields = [...new Set(changedFields)].filter(id => ['recommended_medium', 'purchase_url'].includes(id))
     .map(id => document.getElementById(id));
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  // Reserve the real message height while the dialog closes, before the form
+  // paints. Opacity changes later cannot expand its lower boundary.
+  status.classList.toggle('is-success', changed);
+  status.classList.toggle('is-pending', fields.length > 0 && !reducedMotion.matches);
+  status.textContent = message;
   const contextKey = JSON.stringify(mediaAdviceContext()), returnFocus = document.activeElement;
-  const feedback = { fields, events: new AbortController(), observer: null, timer: null, frame: null, interacted: false, announced: false };
+  const feedback = { fields, events: new AbortController(), observer: null, timer: null, hintTimer: null,
+    frame: null, interacted: false, announced: false, focused: false };
   mediaAdviceTransferFeedback = feedback;
   const current = () => mediaAdviceTransferFeedback === feedback && contextKey === JSON.stringify(mediaAdviceContext()) &&
     !!mediaAdviceContext() && movieForm.getClientRects().length > 0 && !mediaAdviceController?.dialog.open;
@@ -351,13 +359,22 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
     if (mediaAdviceTransferFeedback === feedback && !current()) clearMediaAdviceTransferStatus();
   });
   feedback.observer.observe(formPanel, { attributes: true, attributeFilter: ['style', 'hidden'] });
-  const finish = () => {
-    if (mediaAdviceTransferFeedback !== feedback || feedback.announced) return;
+  const revealHint = animated => {
+    if (mediaAdviceTransferFeedback !== feedback) return;
     if (!current()) return clearMediaAdviceTransferStatus();
-    feedback.announced = true; feedback.events.abort();
-    // One persistent live-region update; focusing the button neither focuses
-    // this text nor repeats it through an aria-describedby relationship.
-    status.textContent = message;
+    status.classList.remove('is-pending');
+    status.classList.toggle('is-revealing', animated && !reducedMotion.matches);
+  };
+  const announce = () => {
+    if (mediaAdviceTransferFeedback !== feedback || feedback.announced || !current()) return;
+    // Keep the visual fade silent to AT and announce once after the final
+    // focus attempt, so it cannot interrupt an earlier live announcement.
+    feedback.announced = true;
+    document.getElementById('mediaAdviceTransferAnnouncement').textContent = message;
+  };
+  const focusSave = () => {
+    if (mediaAdviceTransferFeedback !== feedback || feedback.focused || !current()) return;
+    feedback.focused = true; feedback.events.abort();
     if (feedback.interacted || document.activeElement !== returnFocus || submitButton.disabled || !canApplyMediaAdvice()) return;
     submitButton.focus({ preventScroll: true });
     // Reveal only what is outside the viewport, once, without smooth motion
@@ -366,31 +383,36 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
     if (submitButton.getBoundingClientRect().top < top) submitButton.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     else if (status.getBoundingClientRect().bottom > top + (viewport?.height ?? window.innerHeight)) status.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   };
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const finish = () => {
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    revealHint(false); focusSave(); announce();
+    if (mediaAdviceTransferFeedback === feedback) stopMediaAdviceTransferEffects();
+  };
   const beginAccent = () => {
     feedback.frame = null;
     if (mediaAdviceTransferFeedback !== feedback) return;
     if (!current()) return clearMediaAdviceTransferStatus();
+    clearTimeout(feedback.timer); clearTimeout(feedback.hintTimer);
     // Restart repeated transfers together, including fields just revealed.
+    for (const field of fields) field.classList.remove('media-advice-transferred-field');
     void movieForm.offsetWidth;
     for (const field of fields) field.classList.add('media-advice-transferred-field');
-    feedback.timer = setTimeout(() => {
-      if (mediaAdviceTransferFeedback !== feedback) return;
-      finish();
-      if (mediaAdviceTransferFeedback !== feedback) return;
-      for (const field of fields) field.classList.remove('media-advice-transferred-field');
-      feedback.events.abort(); feedback.observer.disconnect();
-      mediaAdviceTransferFeedback = null;
-    }, 700);
-    if (reducedMotion.matches) finish();
+    if (reducedMotion.matches) {
+      revealHint(false); focusSave(); announce();
+      if (mediaAdviceTransferFeedback === feedback) feedback.timer = setTimeout(finish, 700);
+    } else {
+      feedback.hintTimer = setTimeout(() => revealHint(true), 1200);
+      feedback.timer = setTimeout(finish, 2400);
+    }
   };
   reducedMotion.addEventListener('change', event => {
     if (!event.matches) return;
-    if (feedback.frame !== null) { cancelAnimationFrame(feedback.frame); beginAccent(); }
-    else finish();
+    if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
+    beginAccent();
   }, { signal: feedback.events.signal });
   if (fields.length) {
-    revealMediaAdviceTransferFields(fields, message);
+    revealMediaAdviceTransferFields(fields);
     if (reducedMotion.matches) beginAccent();
     else feedback.frame = requestAnimationFrame(() => {
       if (mediaAdviceTransferFeedback !== feedback) return;
@@ -401,8 +423,6 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
   }
   if (!fields.length) {
     finish();
-    feedback.observer.disconnect();
-    if (mediaAdviceTransferFeedback === feedback) mediaAdviceTransferFeedback = null;
   }
 }
 

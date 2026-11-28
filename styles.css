@@ -4193,10 +4193,17 @@ body.invite-page.app-ready .container {
 .media-advice-clear-warning { color: #e1c680; font-size: 13px; }
 .media-advice-transfer-status { margin: 0 0 12px; color: #b9b9b9; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .media-advice-transfer-status:empty { margin: 0; }
+.media-advice-transfer-status.is-success { color: #bce0bb; }
+.media-advice-transfer-status.is-pending { opacity: 0; }
+.media-advice-transfer-status.is-revealing { animation: mediaAdviceTransferHint 800ms ease-out; }
 #submitButton:focus { outline: 3px solid #d8bf7e; outline-offset: 3px; }
-.media-advice-transferred-field { animation: mediaAdviceTransferField 700ms ease-out; }
+.media-advice-transferred-field { animation: mediaAdviceTransferField 2400ms ease-out; }
 @keyframes mediaAdviceTransferField {
-  0%, 20% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
+  0%, 25% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
+}
+@keyframes mediaAdviceTransferHint {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @media (min-width: 481px) {
   .media-advice-dialog .media-advice-service-select { display: grid; grid-template-columns: 46px minmax(0, 1fr); width: 100%; text-align: left; }
@@ -4228,6 +4235,7 @@ body.invite-page.app-ready .container {
   .media-advice-dialog .media-advice-service-select { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .media-advice-transfer-status.is-revealing { animation: none; }
   .media-advice-transferred-field { animation: none; border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
   .media-advice-chat .mykola-bubble, .media-advice-chat .user-bubble { animation: none; }
   .media-advice-chat .mykola-typing-dot { animation: none; opacity: .7; }
