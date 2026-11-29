@@ -4110,9 +4110,9 @@ body.invite-page.app-ready .container {
   }
 }
 /* Media advice owns a separate dialog; never shares social chat containers. */
-.media-advice-entry { color: rgba(214, 178, 94, 0.8); background: rgba(214, 178, 94, 0.04); border: 1px solid rgba(214, 178, 94, 0.5); border-radius: 8px; min-height: 44px; padding: 8px 12px; font: inherit; }
+.media-advice-entry { color: rgba(214, 178, 94, 0.8); background: rgba(214, 178, 94, 0.04); border: 1px solid rgba(214, 178, 94, 0.5); border-radius: 8px; min-height: 44px; padding: 8px 12px; font-size: 15px; font-weight: 600; }
 /* Reduce the drawing without moving its layout slot or changing the tap area. */
-.media-advice-entry-icon { display: inline-block; width: 24px; height: 22px; margin-right: 6px; vertical-align: -5px; transform: scale(.88); }
+.media-advice-entry-icon { display: inline-block; width: 24px; height: 22px; margin-right: 6px; vertical-align: -5px; transform: scale(.8272); }
 .media-advice-entry[hidden] { display: none; }
 .media-advice-entry[hidden][data-reserve-space="true"] { display: block; visibility: hidden; pointer-events: none; }
 .media-advice-entry:focus-visible { outline: 1.5px solid #d8bf7e; outline-offset: 2px; }

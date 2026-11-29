@@ -1152,6 +1152,9 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           const range = document.createRange(); if (label) range.selectNodeContents(label);
           return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
             outline: style.outlineStyle, textColor: style.color, borderColor: style.borderTopColor,
+            fontSize: style.fontSize, fontWeight: style.fontWeight, fontFamily: style.fontFamily,
+            actionFontFamily: getComputedStyle(document.getElementById('submitButton')).fontFamily,
+            iconMargin: svg && getComputedStyle(svg).marginRight,
             iconStroke: svg && getComputedStyle(svg).stroke, starFill: svg && getComputedStyle(svg.querySelector('path[fill]')).fill,
             cardBackground: getComputedStyle(formPanel).backgroundColor,
             decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
@@ -1171,8 +1174,12 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
         assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.layoutWidth, height: icon.layoutHeight },
           { decorative: 'true', focusable: 'false', width: 24, height: 22 }, 'the decorative icon keeps its layout slot');
-        assert.ok(Math.abs(icon.width - icon.layoutWidth * .88) <= .01 && Math.abs(icon.height - icon.layoutHeight * .88) <= .01,
-          'only the icon drawing shrinks uniformly by twelve percent');
+        assert.ok(Math.abs(icon.width - icon.layoutWidth * .88 * .94) <= .01 && Math.abs(icon.height - icon.layoutHeight * .88 * .94) <= .01,
+          'only the icon drawing shrinks uniformly by six percent from its previous scale');
+        assert.equal(icon.iconMargin, '6px', 'the icon keeps its existing spacing slot before the label');
+        assert.equal(icon.fontSize, '15px');
+        assert.equal(icon.fontWeight, '600');
+        assert.equal(icon.fontFamily, icon.actionFontFamily, 'the advice entry uses the same font family as the adjacent form action');
         assert.deepEqual({ width: icon.viewWidth, height: icon.viewHeight }, { width: 26, height: 24 });
         assert.equal(icon.cardWidth, 20, 'the real catalogue outline is wider inside its viewport');
         assert.ok(icon.cardHeight < icon.cardWidth, 'the shortened tab keeps a compact, wider card silhouette');
