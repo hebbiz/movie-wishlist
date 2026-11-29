@@ -132,7 +132,10 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     dialog.close();
     cancelSelection();
     if (preview) returnToChat();
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    // A touch activation need not focus the entry. Successful transfer must
+    // not restore an earlier text input before the form's final Save focus.
+    const target = transferred ? entry : returnFocus;
+    if (target?.isConnected) target.focus({ preventScroll: true });
     doc.defaultView.scrollTo(0, scrollY);
   }
   function invalidate() {
@@ -579,7 +582,12 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
       returnFocus = doc.activeElement; scrollY = doc.defaultView.scrollY;
       markStale();
       if (!session.used) void run();
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        // Give native dialog restoration a button anchor even when a touch
+        // click left the previous text input active. Manual return stays saved.
+        entry.focus({ preventScroll: true });
+        dialog.showModal();
+      }
       const top = session.dialogScroll ?? 0, current = session, reportHidden = diagnostics.hidden;
       dialog.scrollTop = top;
       // Native showModal focus can scroll again after this event. Restore before

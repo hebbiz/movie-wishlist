@@ -394,7 +394,10 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
   const focusSave = () => {
     if (mediaAdviceTransferFeedback !== feedback || feedback.focused || !current()) return;
     feedback.focused = true; feedback.events.abort();
-    if (feedback.interacted || document.activeElement !== returnFocus || submitButton.disabled || !canApplyMediaAdvice()) return;
+    // Native dialog/focus cleanup can leave BODY active without a new user
+    // action. It is neutral; a different control or any interaction still wins.
+    const active = document.activeElement;
+    if (feedback.interacted || (active !== returnFocus && active !== document.body) || submitButton.disabled || !canApplyMediaAdvice()) return;
     submitButton.focus({ preventScroll: true });
     // Reveal only what is outside the viewport, once, without smooth motion
     // or focusing an input (which would open the mobile keyboard).

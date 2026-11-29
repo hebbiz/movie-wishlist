@@ -4111,9 +4111,14 @@ body.invite-page.app-ready .container {
 }
 /* Media advice owns a separate dialog; never shares social chat containers. */
 .media-advice-entry { color: #c6ae75; background: transparent; border: 1px solid #766440; border-radius: 8px; min-height: 44px; padding: 8px 12px; font: inherit; }
+.media-advice-entry-icon { display: inline-block; width: 22px; height: 22px; margin-right: 6px; vertical-align: -5px; }
 .media-advice-entry[hidden] { display: none; }
 .media-advice-entry[hidden][data-reserve-space="true"] { display: block; visibility: hidden; pointer-events: none; }
 .media-advice-entry:focus-visible, .media-advice-dialog :focus-visible { outline: 3px solid #d8bf7e; outline-offset: 3px; }
+@media (hover: none) {
+  /* A latched touch hover must not imitate a selected entry after transfer. */
+  .media-advice-entry:hover { background: transparent; }
+}
 .media-advice-dialog { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: 90dvh; overflow: auto; color: #f4f4f4; background: #181818; border: 1px solid #766440; border-radius: 16px; padding: 0 20px 20px; overscroll-behavior: contain; }
 .media-advice-dialog::backdrop { background: #0009; }
 .media-advice-dialog[data-media-advice-closing] { animation: mediaAdviceClose 180ms ease-out forwards; }

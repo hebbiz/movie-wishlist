@@ -47,6 +47,16 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
     const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', headless: true });
     t.after(() => browser.close());
 
+    async function activate(page, target, method) {
+      if (method === 'touch') {
+        await target.scrollIntoViewIfNeeded();
+        const rect = await target.boundingBox(); assert.ok(rect);
+        await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      } else {
+        await target.focus(); await page.keyboard.press('Enter');
+      }
+    }
+
     async function setup(t, width, options = {}) {
       const state = { discoveries: 0, applyChecks: 0, mode: 'allow', pending: [], remote: [],
         before: { recommended_medium: options.medium ?? '', purchase_url: options.url ?? '' },
@@ -113,6 +123,17 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         });
         entry.focus({ preventScroll: true }); entry.click(); return before;
       });
+      else if (options.inputMethod === 'keyboard') {
+        await page.locator('#purchase_url').focus(); await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'mediaAdviceEntry', 'ordinary Tab navigation reaches the advice entry');
+        assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), true);
+        await page.keyboard.press('Enter');
+      } else if (options.inputMethod === 'neutral-input') {
+        // A non-focusing activation leaves the input as the original invoker.
+        // This is an authored DOM lifecycle, not a claim about physical Safari.
+        await page.locator('#purchase_url').focus();
+        await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
+      } else if (options.inputMethod === 'touch') await activate(page, page.locator('#mediaAdviceEntry'), 'touch');
       else await page.locator('#mediaAdviceEntry').click();
       await page.getByRole('button', { name: 'Обрати', exact: true }).waitFor();
       return { page, state };
@@ -1030,6 +1051,161 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       else assert.ok(text.includes(scenario.kind === 'add' ? 'Додати' : 'Зберегти зміни'));
       assert.equal(await announcement(page).textContent(), text);
       if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/mobile-card-${scenario.width}-${scenario.height}-${scenario.kind}-${scenario.motion}-complete.png` });
+      await localOnly(page, state);
+    });
+
+    await t.test('non-focusing entry activation preserves manual return but never refocuses a text input after transfer', async t => {
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, add: true, inputMethod: 'neutral-input' });
+      await page.keyboard.press('Escape');
+      assert.equal(await page.evaluate(() => mediaAdviceController.dialog.open), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'purchase_url', 'manual close retains the original invoker');
+      await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
+      await choose(page).waitFor();
+      await pauseClock(page); await watchLateSaveFocus(page);
+      await page.evaluate(() => {
+        window.authoredTextInputReturnFocus = [];
+        document.addEventListener('focusin', event => {
+          if (event.target.matches('input, textarea, select')) authoredTextInputReturnFocus.push(event.target.id);
+        });
+      });
+      await transferWithoutReplacement(page);
+      const settledY = await page.evaluate(() => scrollY);
+      await page.clock.fastForward(2400);
+      assert.deepEqual(await page.evaluate(() => authoredTextInputReturnFocus), [], 'successful return does not focus the original text input, even briefly');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
+      assert.equal(await page.evaluate(() => scrollY), settledY);
+      assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), false);
+      await localOnly(page, state); assert.equal(state.applyChecks, 1);
+    });
+
+    for (const kind of ['add', 'edit']) for (const method of ['touch', 'keyboard']) for (const motion of ['no-preference', 'reduce']) {
+      await t.test(`native input transfer focuses the form action and leaves a neutral catalogue entry / ${kind} / ${method} / ${motion}`, async t => {
+        const width = method === 'touch' ? 420 : 1280;
+        const { page, state } = await setup(t, width, { height: method === 'touch' ? 912 : 900, isMobile: method === 'touch',
+          inputMethod: method, reducedMotion: motion, add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
+        await pauseClock(page); await watchLateSaveFocus(page);
+        await page.evaluate(() => {
+          window.authoredPostTransferInputs = [];
+          document.addEventListener('focusin', event => {
+            if (event.target.matches('input, textarea, select')) authoredPostTransferInputs.push(event.target.id);
+          });
+        });
+        await activate(page, choose(page), method);
+        if (kind === 'edit') { await apply(page).waitFor(); await activate(page, apply(page), method); }
+        await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'native input should finish authorization');
+        if (await page.evaluate(() => mediaAdviceController.dialog.open)) await page.clock.fastForward(180);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'native input should return to the form');
+        await beginAccent(page);
+        const settledY = await page.evaluate(() => scrollY);
+        await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'real focus reaches the current Add/Save action');
+        assert.equal(await page.locator('#submitButton').innerText(), kind === 'add' ? 'Додати' : 'Зберегти зміни');
+        assert.equal(await page.locator('#submitButton').evaluate(button => getComputedStyle(button).outlineWidth), '3px');
+        assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
+        assert.deepEqual(await page.evaluate(() => authoredPostTransferInputs), [], 'automatic feedback never focuses an input or asks for a mobile keyboard');
+        assert.equal(await page.evaluate(() => scrollY), settledY, 'final focus does not add another viewport movement');
+        const entry = page.getByRole('button', { name: 'Поради Миколи', exact: true });
+        assert.equal(await entry.count(), 1, 'decorative icon does not change the accessible button name');
+        if (method === 'touch') {
+          const rect = await entry.boundingBox(); assert.ok(rect);
+          await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        }
+        const icon = await entry.evaluate(button => {
+          const svg = button.querySelector('svg'), rect = svg?.getBoundingClientRect(), bounds = button.getBoundingClientRect(), style = getComputedStyle(button);
+          return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
+            outline: style.outlineStyle,
+            decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
+            fits: !!rect && rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom,
+            tapHeight: bounds.height, overflow: button.scrollWidth > button.clientWidth + 1 };
+        });
+        assert.deepEqual({ active: icon.active, visibleFocus: icon.visibleFocus, background: icon.background },
+          { active: false, visibleFocus: false, background: 'rgba(0, 0, 0, 0)' }, 'the advice entry has no retained focus or selected-looking background');
+        assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
+        assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.width, height: icon.height },
+          { decorative: 'true', focusable: 'false', width: 22, height: 22 });
+        assert.ok(icon.fits && icon.tapHeight >= 44 && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
+        assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
+        if (method === 'keyboard') {
+          await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'cancelEditButton');
+          await page.keyboard.press('Shift+Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        }
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/catalogue-focus-${kind}-${method}-${motion}.png` });
+        await localOnly(page, state); assert.equal(state.applyChecks, 1);
+      });
+    }
+
+    for (const kind of ['add', 'edit']) for (const motion of ['no-preference', 'reduce']) {
+      await t.test(`real touch on another form field retains ownership after transfer / ${kind} / ${motion}`, async t => {
+        const { page, state } = await setup(t, 420, { height: 912, isMobile: true, inputMethod: 'touch', reducedMotion: motion,
+          add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
+        await pauseClock(page);
+        await activate(page, choose(page), 'touch');
+        if (kind === 'edit') { await apply(page).waitFor(); await activate(page, apply(page), 'touch'); }
+        await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'touch transfer should complete authorization');
+        if (await page.evaluate(() => mediaAdviceController.dialog.open)) await page.clock.fastForward(180);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'touch transfer should reveal the local form');
+        await beginAccent(page); await watchLateSaveFocus(page);
+        await activate(page, page.locator('#added_by'), 'touch');
+        const ownedY = await page.evaluate(() => scrollY);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'added_by');
+        await page.clock.fastForward(4000);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'added_by', 'the user keeps focus after actual touch input');
+        assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0, 'no later automatic Save focus follows user interaction');
+        assert.equal(await page.evaluate(() => scrollY), ownedY);
+        assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
+        await localOnly(page, state);
+      });
+    }
+
+    for (const kind of ['add', 'edit']) for (const motion of ['no-preference', 'reduce']) {
+      await t.test(`native neutral BODY focus reset still reaches the form action / ${kind} / ${motion}`, async t => {
+        const { page, state } = await setup(t, 420, { height: 912, isMobile: true, inputMethod: 'touch', reducedMotion: motion,
+          add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
+        await pauseClock(page); await watchLateSaveFocus(page);
+        await page.evaluate(() => {
+          const original = mediaAdviceTransferRevealDelta;
+          mediaAdviceTransferRevealDelta = fields => {
+            const delta = original(fields), anchor = document.activeElement, feedback = mediaAdviceTransferFeedback;
+            // Model a native focus reset after the feedback captured its return
+            // anchor. This timing also exercises the immediate reduced path.
+            anchor.blur();
+            window.authoredNeutralFocusReset = { anchor: anchor.id, body: document.activeElement === document.body,
+              interacted: feedback.interacted, context: !!mediaAdviceContext() };
+            mediaAdviceTransferRevealDelta = original;
+            return delta;
+          };
+        });
+        await activate(page, choose(page), 'touch');
+        if (kind === 'edit') { await apply(page).waitFor(); await activate(page, apply(page), 'touch'); }
+        await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'touch transfer should reach its closing phase');
+        if (await page.evaluate(() => mediaAdviceController.dialog.open)) await page.clock.fastForward(180);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'touch transfer should return to the form');
+        await beginAccent(page);
+        const settledY = await page.evaluate(() => scrollY);
+        await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
+        assert.deepEqual(await page.evaluate(() => authoredNeutralFocusReset),
+          { anchor: 'mediaAdviceEntry', body: true, interacted: false, context: true });
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
+        assert.equal(await page.evaluate(() => scrollY), settledY);
+        await localOnly(page, state);
+      });
+    }
+
+    await t.test('neutral BODY focus never overrides a real touch elsewhere in the form', async t => {
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, inputMethod: 'touch', add: true });
+      await pauseClock(page); await transferWithoutReplacement(page); await watchLateSaveFocus(page);
+      await activate(page, page.locator('#formTitle'), 'touch');
+      const ownership = await page.evaluate(() => {
+        document.activeElement.blur();
+        return { interacted: mediaAdviceTransferFeedback.interacted, body: document.activeElement === document.body, y: scrollY };
+      });
+      assert.equal(ownership.interacted, true); assert.equal(ownership.body, true);
+      await page.clock.fastForward(4000);
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+      assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0);
+      assert.equal(await page.evaluate(() => scrollY), ownership.y);
       await localOnly(page, state);
     });
 
