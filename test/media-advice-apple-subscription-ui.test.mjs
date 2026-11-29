@@ -247,10 +247,13 @@ test('mixed Apple selector changes only the selected offer evidence and preserve
         assert.doesNotMatch(control.dialog.querySelector('.media-advice-actions').textContent, /Тип доступу:|Джерело:/);
         assert.equal(row.dataset.rowId, product === 'appletvplus' ? original[0].id : original[1].id);
         const answer = control.dialog.querySelector('.media-advice-answer').textContent;
-        if (product === 'appletvplus') assert.match(answer, /є дані про українські субтитри/);
-        else {
-          assert.doesNotMatch(answer, /є дані про українські субтитри|є дані про українське аудіо/);
-          assert.match(answer, /українські доріжки поки не підтверджені/);
+        if (product === 'appletvplus') {
+          assert.match(answer, /^Знайшов інформацію про фільм: є згадка про Apple TV \/ iTunes, але доступність в Україні поки не встановлена\./);
+          assert.match(answer, /Є дані про українські субтитри/);
+        } else {
+          assert.match(answer, /^Знайшов фільм на Apple TV \/ iTunes\./);
+          assert.doesNotMatch(answer, /є дані про українські субтитри|є дані про українське аудіо/iu);
+          assert.match(answer, /Українські доріжки поки не підтверджені/);
         }
       }
       await choose('appletvplus'); await choose('apple'); await choose(selectedProduct);

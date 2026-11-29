@@ -318,9 +318,25 @@ export function summarizeMediaGroups(groups, { sourcesIncomplete = false } = {})
   const choices = groups.filter(g => g.band !== 'withheld'), first = choices[0];
   if (!first) return `${sourcesIncomplete ? 'Не вдалося отримати повні дані від джерел. ' : ''}Поки не знайшов підтверджених варіантів для вибору. Це не означає, що фільм недоступний.`;
   const title = first.group.title;
-  const lead = choices.length === 1 ? 'Знайшов один варіант.' : 'Знайшов кілька варіантів.';
   const caveat = sourcesIncomplete ? 'Деякі дані неповні, тож перевір умови на платформі.' : 'Інформація не завжди точна, тож варто перевіряти.';
   const audio = first.comparison?.audio.state, subtitles = first.comparison?.subtitles.state;
+  if (choices.length === 1) {
+    // Use the existing availability assessment, not a language caption or URL,
+    // to distinguish a source-reported UA service from a mere mention.
+    const lead = first.comparison?.availability?.state === 'reported'
+      ? `Знайшов фільм на ${title}.`
+      : `Знайшов інформацію про фільм: є згадка про ${title}, але доступність в Україні поки не встановлена.`;
+    let detail = '';
+    if (first.band === 'ua-audio' && audio === 'mixed') detail = 'Є згадка про українське аудіо, але дані різняться між варіантами.';
+    else if (first.band === 'ua-subtitles' && subtitles === 'mixed') detail = 'Є згадка про українські субтитри, але дані різняться між варіантами.';
+    else if (first.band === 'ua-audio') detail = 'Є дані про українське аудіо.';
+    else if (first.band === 'ua-subtitles') detail = `Є дані про українські субтитри, ${audio === 'conflicting' ? 'але щодо українського аудіо є суперечності' : 'а українське аудіо не підтверджене'}.`;
+    else if (first.band === 'ua') detail = ['conflicting', 'mixed'].includes(audio) || ['conflicting', 'mixed'].includes(subtitles)
+      ? 'Дані про українські доріжки суперечливі.' : 'Українські доріжки поки не підтверджені.';
+    else if (first.comparison?.availability?.state === 'reported') detail = 'Відповідність обраної пропозиції ще не перевірено.';
+    return [lead, detail, caveat].filter(Boolean).join(' ');
+  }
+  const lead = 'Знайшов кілька варіантів.';
   let advice;
   if (first.band === 'ua-audio' && audio === 'mixed') advice = `Я б перевірив ${title}: є згадка про українське аудіо, але дані різняться між варіантами.`;
   else if (first.band === 'ua-subtitles' && subtitles === 'mixed') advice = `Я б перевірив ${title}: є згадка про українські субтитри, але дані різняться між варіантами.`;

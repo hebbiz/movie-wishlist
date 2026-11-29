@@ -97,7 +97,8 @@ test('the first answer agrees with same-product UA service availability without 
   const before = JSON.stringify(rows), info = viewSelected(rows, selected), answer = summarizeMediaGroups([info]);
   assert.equal(info.band, 'supplemental', 'service availability does not promote selected languages or change ranking');
   assert.equal(info.comparison.availability.symbol, '●');
-  assert.match(answer, /джерело.*Україн/iu);
+  assert.match(answer, /^Знайшов фільм на Apple TV \/ iTunes\./);
+  assert.match(info.comparison.availability.label, /Джерело вказує.*України/);
   assert.match(answer, /обран.*(?:пропозиц|посилан)|умови обраного/iu);
   assert.doesNotMatch(answer, /доступність в Україні поки не встановлена/);
   assert.deepEqual([info.comparison.audio.symbol, info.comparison.subtitles.symbol], ['?', '?']);

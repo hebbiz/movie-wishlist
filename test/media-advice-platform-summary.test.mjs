@@ -1,7 +1,8 @@
 // Authored server-projected rows, not live HTML or a claim about real offers.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupMediaRows, presentMediaGroup, presentMediaGroups, summarizeMediaGroups } from '../src/media-advice/media-advice-presentation.mjs';
+import { groupMediaRows, rankMediaRows, presentMediaGroup, presentMediaGroups, summarizeMediaGroups } from '../src/media-advice/media-advice-presentation.mjs';
+import { groupLinkChoices } from '../src/media-advice/media-advice-link-choices.mjs';
 import { makePreview } from '../src/media-advice/media-advice.mjs';
 
 const filmId = 'imdb:tt1234567';
@@ -43,7 +44,7 @@ test('all six supported services interpret their own admitted matched block with
     const preview = makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: '' });
     assert.equal(preview.after.purchase_url, services[key][1]); assert.equal(preview.rowId, original.id);
     assert.equal(JSON.stringify(original), before);
-    assert.match(summarizeMediaGroups([info]), /є дані про українське аудіо/);
+    assert.match(summarizeMediaGroups([info]), /Є дані про українське аудіо/);
   });
 });
 
@@ -161,7 +162,7 @@ test('interpreted region without positive tracks is not attributed to source ter
     const original = block('rakuten', {}, fields), info = view([original], { filmId });
     assert.equal(original.country, null); assert.equal(info.inferred, true); assert.equal(info.band, 'ua');
     const summary = summarizeMediaGroups([info]);
-    assert.doesNotMatch(summary, /джерело вказує Україну|є українські/);
+    assert.doesNotMatch(summary, /джерело вказує Україну|є українські/iu);
     assert.match(summary, /доріжки поки не підтверджені|доріжки суперечливі/);
     assert.ok(summary.split(/[.!?]+/u).filter(part => part.trim()).length <= 3);
   }
@@ -314,8 +315,8 @@ test('independent positive tracks remain visible beside negative Kinobaza record
   assert.match(info.comparison.audio.label, /одному записі.*різні пропозиції/);
   assert.deepEqual(info.comparison.audio.sources, ['ua-row', 'kinobaza-block']);
   const summary = summarizeMediaGroups([info]);
-  assert.match(summary, /є згадка про українське аудіо.*дані різняться між варіантами/);
-  assert.doesNotMatch(summary, /Кінобаз.*є українські/);
+  assert.match(summary, /Є згадка про українське аудіо.*дані різняться між варіантами/);
+  assert.doesNotMatch(summary, /Кінобаз.*є українські/iu);
   assert.ok([direct, kino].includes(info.transferRow)); assert.equal(JSON.stringify([direct, kino]), before);
 });
 
@@ -369,8 +370,8 @@ test('natural advice counts services rather than repeated source records and fol
   const purchase = { ...rent, id: 'motn:purchase' };
   const single = presentMediaGroups([rent, purchase], { filmId }), before = JSON.stringify(single);
   const answer = summarizeMediaGroups(single);
-  assert.match(answer, /^Знайшов один варіант\. Мій вибір — Rakuten TV: є дані про українське аудіо\./);
-  assert.doesNotMatch(answer, /кілька|купівл|оренд|гарант|точно доступн|TMDb|Movie of the Night|ledger|правилом застосунку/);
+  assert.equal(answer, 'Знайшов фільм на Rakuten TV. Є дані про українське аудіо. Інформація не завжди точна, тож варто перевіряти.');
+  assert.doesNotMatch(answer, /кілька|купівл|оренд|гарант|точно доступн|TMDb|Movie of the Night|ledger|правилом застосунку/iu);
   assert.equal(JSON.stringify(single), before, 'summary does not alter source records, transfer rows or comparison state');
 
   const several = presentMediaGroups([row('tmdb:apple', 'apple'), rent], { filmId });
@@ -381,10 +382,10 @@ test('natural advice counts services rather than repeated source records and fol
 
 test('natural advice keeps one brief caveat while preserving positive, subtitles-only and unknown evidence', () => {
   const examples = [
-    [view([block('rakuten')], { filmId }), /Мій вибір — Rakuten TV: є дані про українське аудіо/],
-    [view([block('apple', {}, { audio: undefined })], { filmId }), /Apple TV \/ iTunes: є дані про українські субтитри, а українське аудіо не підтверджене/],
-    [view([row('tmdb:ua', 'prime')], { filmId }), /Prime Video, але українські доріжки поки не підтверджені/],
-    [view([block('netflix', {}, { audio: sign('reported-negative'), subtitles: sign('reported-negative', 'subtitles') })], { filmId }), /українські доріжки поки не підтверджені/],
+    [view([block('rakuten')], { filmId }), /Є дані про українське аудіо/],
+    [view([block('apple', {}, { audio: undefined })], { filmId }), /Є дані про українські субтитри, а українське аудіо не підтверджене/],
+    [view([row('tmdb:ua', 'prime')], { filmId }), /Знайшов фільм на Prime Video\. Українські доріжки поки не підтверджені/],
+    [view([block('netflix', {}, { audio: sign('reported-negative'), subtitles: sign('reported-negative', 'subtitles') })], { filmId }), /Українські доріжки поки не підтверджені/],
     [view([row('motn:foreign', 'hbo', { country: 'PL', audio: { state: 'reported', ukrainian: [{ language: 'uk' }] } })], { filmId }), /доступність в Україні поки не встановлена/],
   ];
   for (const [info, expected] of examples) {
@@ -392,7 +393,7 @@ test('natural advice keeps one brief caveat while preserving positive, subtitles
     assert.match(answer, expected);
     assert.equal(answer.match(/Інформація не завжди точна, тож варто перевіряти\./gu)?.length, 1);
     assert.ok(answer.split(/[.!?]+/u).filter(part => part.trim()).length <= 3);
-    assert.doesNotMatch(answer, /немає українських|доріжки відсутні|гарант|правилом застосунку|TMDb|Movie of the Night/);
+    assert.doesNotMatch(answer, /немає українських|доріжки відсутні|гарант|правилом застосунку|TMDb|Movie of the Night/iu);
     assert.equal(JSON.stringify(info), before);
   }
 });
@@ -419,16 +420,16 @@ test('incomplete sources without usable results retain a visible failure in the 
 test('natural advice keeps mixed and conflict-only language uncertainty without inventing one common offer', () => {
   const audio = row('motn:audio', 'rakuten', { audio: { state: 'reported', ukrainian: [{ language: 'uk' }] } });
   const mixedAudio = view([audio, block('rakuten', {}, { audio: sign('reported-negative'), subtitles: unknown() })], { filmId });
-  assert.match(summarizeMediaGroups([mixedAudio]), /є згадка про українське аудіо, але дані різняться між варіантами/);
+  assert.match(summarizeMediaGroups([mixedAudio]), /Є згадка про українське аудіо, але дані різняться між варіантами/);
   const subtitles = row('motn:subtitles', 'apple', { subtitles: { state: 'reported', ukrainian: [{ language: 'uk' }] } });
   const mixedSubtitles = view([subtitles, block('apple', {}, { audio: unknown(), subtitles: sign('reported-negative', 'subtitles') })], { filmId });
-  assert.match(summarizeMediaGroups([mixedSubtitles]), /є згадка про українські субтитри, але дані різняться між варіантами/);
+  assert.match(summarizeMediaGroups([mixedSubtitles]), /Є згадка про українські субтитри, але дані різняться між варіантами/);
   const audioConflict = view([block('megogo', {}, { audio: sign('conflicting') })], { filmId });
-  assert.match(summarizeMediaGroups([audioConflict]), /є дані про українські субтитри, але щодо українського аудіо є суперечності/);
+  assert.match(summarizeMediaGroups([audioConflict]), /Є дані про українські субтитри, але щодо українського аудіо є суперечності/);
   const conflictOnly = view([block('hbo', {}, { audio: sign('conflicting'), subtitles: unknown() })], { filmId });
   const answer = summarizeMediaGroups([conflictOnly]);
-  assert.match(answer, /Можна перевірити HBO Max, але дані про українські доріжки суперечливі/);
-  assert.doesNotMatch(answer, /Мій вибір|є дані про українське аудіо|немає|відсутн/);
+  assert.match(answer, /Дані про українські доріжки суперечливі/);
+  assert.doesNotMatch(answer, /Мій вибір|є дані про українське аудіо|немає|відсутн/iu);
 });
 
 test('empty and withheld advice never assert unavailability or borrow a film-level audio badge', () => {
@@ -437,7 +438,119 @@ test('empty and withheld advice never assert unavailability or borrow a film-lev
   for (const groups of [[], [refused]]) {
     const answer = summarizeMediaGroups(groups);
     assert.equal(answer, 'Поки не знайшов підтверджених варіантів для вибору. Це не означає, що фільм недоступний.');
-    assert.doesNotMatch(answer, /Мій вибір|є дані про українське аудіо/);
+    assert.doesNotMatch(answer, /Мій вибір|є дані про українське аудіо/iu);
   }
-  assert.match(summarizeMediaGroups([unknownTracks]), /українські доріжки поки не підтверджені/);
+  assert.match(summarizeMediaGroups([unknownTracks]), /Українські доріжки поки не підтверджені/);
+});
+
+const summaryCaveats = [
+  [false, 'Інформація не завжди точна, тож варто перевіряти.'],
+  [true, 'Деякі дані неповні, тож перевір умови на платформі.'],
+];
+const reportedUK = () => ({ state: 'reported', ukrainian: [{ language: 'uk' }] });
+
+test('one source-reported service names its actual platform, including the incomplete Netflix audio example', () => {
+  const titles = { apple: 'Apple TV / iTunes', prime: 'Prime Video', hbo: 'HBO Max', netflix: 'Netflix', rakuten: 'Rakuten TV', megogo: 'MEGOGO' };
+  for (const [key, title] of Object.entries(titles)) {
+    const groups = presentMediaGroups([row(`motn:${key}`, key, { audio: reportedUK(), link: { href: services[key][1] } })], { filmId });
+    assert.equal(groups.length, 1); assert.equal(groups[0].comparison.availability.state, 'reported');
+    for (const [sourcesIncomplete, caveat] of summaryCaveats) assert.equal(summarizeMediaGroups(groups, { sourcesIncomplete }),
+      `Знайшов фільм на ${title}. Є дані про українське аудіо. ${caveat}`);
+    assert.doesNotMatch(summarizeMediaGroups(groups), /один варіант|Мій вибір|гарант|точно доступний/iu);
+  }
+});
+
+test('single-service evidence clauses retain scoped language and availability uncertainty exactly', () => {
+  const audio = row('motn:audio', 'netflix', { audio: reportedUK() });
+  const subtitles = row('motn:subtitles', 'netflix', { subtitles: reportedUK() });
+  const uaUnknown = row('tmdb:ua', 'netflix');
+  const cases = [
+    [[subtitles], 'reported', 'Є дані про українські субтитри, а українське аудіо не підтверджене.'],
+    [[uaUnknown], 'reported', 'Українські доріжки поки не підтверджені.'],
+    [[row('motn:negative', 'netflix', { audio: sign('reported-negative'), subtitles: sign('reported-negative', 'subtitles') })], 'reported', 'Українські доріжки поки не підтверджені.'],
+    [[audio, block('netflix', {}, { audio: sign('reported-negative'), subtitles: unknown() })], 'reported', 'Є згадка про українське аудіо, але дані різняться між варіантами.'],
+    [[subtitles, block('netflix', {}, { audio: unknown(), subtitles: sign('reported-negative', 'subtitles') })], 'reported', 'Є згадка про українські субтитри, але дані різняться між варіантами.'],
+    [[uaUnknown, block('netflix', {}, { audio: sign('conflicting') })], 'reported', 'Є дані про українські субтитри, але щодо українського аудіо є суперечності.'],
+    [[uaUnknown, block('netflix', {}, { audio: sign('conflicting'), subtitles: unknown() })], 'reported', 'Дані про українські доріжки суперечливі.'],
+    [[block('netflix')], 'partial', 'Є дані про українське аудіо.'],
+    [[row('motn:availability-conflict', 'netflix', { audio: reportedUK(), availability: { state: 'conflicting' } })], 'unknown', 'Є дані про українське аудіо.'],
+    [[row('motn:foreign', 'netflix', { country: 'PL', audio: reportedUK() })], 'foreign', ''],
+    [[row('motn:territory-unknown', 'netflix', { country: null })], 'unknown', ''],
+  ];
+  for (const [rows, availability, detail] of cases) {
+    const groups = presentMediaGroups(rows, { filmId }), before = JSON.stringify(groups);
+    assert.equal(groups.filter(info => info.band !== 'withheld').length, 1);
+    assert.equal(groups[0].comparison.availability.state, availability);
+    const lead = availability === 'reported' ? 'Знайшов фільм на Netflix.'
+      : 'Знайшов інформацію про фільм: є згадка про Netflix, але доступність в Україні поки не встановлена.';
+    for (const [sourcesIncomplete, caveat] of summaryCaveats) assert.equal(summarizeMediaGroups(groups, { sourcesIncomplete }),
+      [lead, detail, caveat].filter(Boolean).join(' '));
+    assert.equal(JSON.stringify(groups), before);
+  }
+});
+
+test('zero choices and every pre-existing multiple-service formatter branch keep their literal wording and caveats', () => {
+  const withheld = view([block('apple', { identityStatus: 'unresolved' })], { filmId });
+  for (const [sourcesIncomplete, caveat] of summaryCaveats) {
+    for (const groups of [[], [withheld]]) assert.equal(summarizeMediaGroups(groups, { sourcesIncomplete }),
+      `${sourcesIncomplete ? 'Не вдалося отримати повні дані від джерел. ' : ''}Поки не знайшов підтверджених варіантів для вибору. Це не означає, що фільм недоступний.`);
+    // Formatter-only inputs lock its old branches independently of grouping;
+    // the projected-source controls above establish real evidence categories.
+    const cases = [
+      ['ua-audio', 'reported', 'mixed', 'unknown', 'Я б перевірив Netflix: є згадка про українське аудіо, але дані різняться між варіантами.'],
+      ['ua-subtitles', 'reported', 'unknown', 'mixed', 'Я б перевірив Netflix: є згадка про українські субтитри, але дані різняться між варіантами.'],
+      ['ua-audio', 'reported', 'reported', 'unknown', 'Мій вибір — Netflix: є дані про українське аудіо.'],
+      ['ua-subtitles', 'reported', 'conflicting', 'reported', 'Я б почав із Netflix: є дані про українські субтитри, але щодо українського аудіо є суперечності.'],
+      ['ua-subtitles', 'reported', 'unknown', 'reported', 'Я б почав із Netflix: є дані про українські субтитри, а українське аудіо не підтверджене.'],
+      ['ua', 'reported', 'conflicting', 'unknown', 'Можна перевірити Netflix, але дані про українські доріжки суперечливі.'],
+      ['ua', 'reported', 'unknown', 'unknown', 'Можна перевірити Netflix, але українські доріжки поки не підтверджені.'],
+      ['supplemental', 'reported', 'unknown', 'unknown', 'Джерело згадує варіант Netflix для України; відповідність обраної пропозиції ще не перевірено.'],
+      ...['partial', 'foreign', 'unknown'].map(state => ['supplemental', state, 'unknown', 'unknown', 'Є згадка про Netflix, але доступність в Україні поки не встановлена.']),
+    ];
+    for (const [band, availability, audio, subtitles, advice] of cases) {
+      const first = { group: { title: 'Netflix' }, band, comparison: { availability: { state: availability }, audio: { state: audio }, subtitles: { state: subtitles } } };
+      const second = view([row('tmdb:other', 'prime')], { filmId });
+      assert.equal(summarizeMediaGroups([withheld, first, second], { sourcesIncomplete }), `Знайшов кілька варіантів. ${advice} ${caveat}`);
+    }
+  }
+});
+
+test('summary counts one display service without changing multi-source links, Apple product scopes or exact transfer plans', () => {
+  const href = services.netflix[1], otherHref = 'https://www.netflix.com/ua/title/987654?exact=Second%2fOnly#Keep';
+  const rent = row('motn:rent', 'netflix', { audio: reportedUK(), access: { state: 'reported', value: 'rent' }, link: { href } });
+  const buy = row('tmdb:buy', 'netflix', { access: { state: 'reported', value: 'buy' }, link: { href: otherHref } });
+  const repeated = { ...rent, id: 'kinobaza:duplicate', provenance: { source: 'Kinobaza HTML' } };
+  const store = row('motn:store', 'apple', { audio: reportedUK(), access: { state: 'reported', value: 'buy' }, link: { href: services.apple[1] } });
+  const plus = { ...row('motn:plus', 'apple', { subtitles: reportedUK(), access: { state: 'reported', value: 'subscription' },
+    link: { href: 'https://tv.apple.com/ua/movie/authored/umc.cmc.authored?at=First%2fOnly#Keep' } }), provider: { key: 'appletvplus', sourceName: 'Apple TV+' } };
+  const plusOtherHref = 'https://tv.apple.com/ua/movie/other/umc.cmc.other?at=Second%2fOnly#Keep';
+  const plusOther = block('apple', { id: 'kinobaza:plus-second', provider: plus.provider, link: { href: plusOtherHref },
+    access: { state: 'reported', value: 'subscription' } }, { provider: 'Apple TV+', href: plusOtherHref, audio: unknown(), subtitles: sign('reported-positive', 'subtitles') });
+  for (const rows of [[rent, buy, repeated], [store, plus, plusOther]]) {
+    const groups = presentMediaGroups(rows, { filmId }), sourceBefore = JSON.stringify(rows), groupsBefore = JSON.stringify(groups);
+    assert.equal(groups.length, 1); assert.equal(groups[0].group.rows.length, rows.length);
+    const ranked = rankMediaRows(rows), links = key => groupLinkChoices(rows, { providerKey: key });
+    const keys = [...new Set(rows.map(original => original.provider.key))], linksBefore = keys.map(key => links(key));
+    assert.deepEqual(linksBefore.map(options => options.length), rows[0] === store ? [1, 2] : [2]);
+    const plans = rows.map(original => makePreview(original, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' }));
+    for (const info of rows[0] === store ? rows.map(selectedRow => presentMediaGroup(groups[0].group, { filmId, selectedRow })) : groups) {
+      const before = JSON.stringify(info), transfer = info.transferRow;
+      for (const [sourcesIncomplete] of summaryCaveats) {
+        const answer = summarizeMediaGroups([info, view([block('hbo', { identityStatus: 'unresolved' })], { filmId })], { sourcesIncomplete });
+        assert.ok(answer.startsWith(`Знайшов фільм на ${info.group.title}.`));
+        assert.doesNotMatch(answer, /один варіант|кілька варіантів|Мій вибір/iu);
+      }
+      assert.strictEqual(info.transferRow, transfer); assert.equal(JSON.stringify(info), before);
+      if (rows[0] === store && transfer.provider.key === 'appletvplus') {
+        assert.equal(info.comparison.audio.state, 'unknown'); assert.equal(info.comparison.subtitles.state, 'reported');
+      }
+    }
+    assert.equal(JSON.stringify(rows), sourceBefore); assert.equal(JSON.stringify(groups), groupsBefore);
+    assert.deepEqual(rankMediaRows(rows), ranked); assert.deepEqual(groupMediaRows(rows), groups.map(info => info.group));
+    assert.deepEqual(keys.map(key => links(key)), linksBefore);
+    rows.forEach((original, index) => {
+      assert.equal(plans[index].chosenURL, original.link.href); assert.equal(plans[index].after.purchase_url, original.link.href);
+      assert.deepEqual(makePreview(original, { recommended_medium: 'DVD', purchase_url: 'https://manual.example/' }), plans[index]);
+    });
+  }
 });

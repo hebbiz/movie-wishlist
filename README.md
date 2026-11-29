@@ -85,7 +85,7 @@ dependency PGlite supports local database-contract tests. The package exposes
 | `netlify/lib/media-advice/identity/` | six server-owned film/person identity, release-year and narrow title-spelling helpers; not static website files |
 | `scripts/` | `build-site.mjs` and `stamp-media-advice-build.mjs` at the directory root; publication and develop build provenance |
 | `scripts/media-advice-diagnostics/` | fourteen explicit operator/controlled-study files (ten `.mjs`, four `.ps1`); not an automatic release-validation suite |
-| `test/` | 83 root M4 test entry files and 12 canonical authored fixture modules |
+| `test/` | 84 root M4 test entry files and 12 canonical authored fixture modules |
 | `test/build/` | static-publication test, separate from `npm run test:m4` |
 | `test/recovery/` | three Node recovery-tool tests and four Windows PowerShell test scripts; separate from `npm run test:m4` |
 | `supabase/functions/` | movie-activity and Social Advice push delivery |
