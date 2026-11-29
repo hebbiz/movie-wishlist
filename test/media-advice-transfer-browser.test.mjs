@@ -223,11 +223,11 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await page.clock.pauseAt(installedNow + 1000);
     }
     async function finishReveal(page) {
-      for (let elapsed = 0; elapsed <= 250; elapsed++) {
+      for (let elapsed = 0; elapsed <= 700; elapsed += 16) {
         if (!await page.evaluate(() => !!mediaAdviceTransferFeedback?.scrolling)) return;
-        await page.clock.runFor(1);
+        await page.clock.runFor(16);
       }
-      assert.fail('owned viewport reveal should finish within its180ms sequence and initial frame');
+      assert.fail('owned viewport reveal should finish within its600ms sequence and initial frame');
     }
     async function beginAccent(page) {
       await finishReveal(page);
@@ -645,7 +645,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           };
           window.scrollTo = function (...args) {
             const before = scrollY, result = nativeTo.apply(this, args);
-            if (document.getElementById('mediaAdviceTransferStatus').textContent && scrollY !== before) authoredRevealCalls.push({ kind: 'scrollTo', from: before, to: scrollY, at: performance.now() });
+            if (document.getElementById('mediaAdviceTransferStatus').textContent) authoredRevealCalls.push({ kind: 'scrollTo', from: before, to: scrollY, at: performance.now() });
             return result;
           };
           Element.prototype.scrollIntoView = function (options) {
@@ -679,33 +679,64 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
             const animations = field.getAnimations().filter(animation => animation.animationName === 'mediaAdviceTransferField');
             if (animations.length !== 1) throw Error('Expected exactly one actual transfer CSSAnimation');
             const animation = animations[0], duration = animation.effect.getTiming().duration;
-            const heldFrames = animation.effect.getKeyframes().filter(frame => [0, 0.25].includes(frame.computedOffset)).map(frame => ({
+            const heldFrames = animation.effect.getKeyframes().filter(frame => [0.2, 0.35].includes(frame.computedOffset)).map(frame => ({
               offset: frame.computedOffset,
               colors: ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'].map(property => frame[property] ?? frame.borderColor)
             }));
             // Playwright's JS clock does not control the compositor's CSS
-            // timeline. Inspect the real keyframes, then hold that existing
-            // animation at 100ms; host load must not select a later fade phase.
-            animation.pause(); animation.currentTime = 100;
-            return { duration, heldFrames };
+            // timeline. Hold the real animation at exact phases rather than
+            // inserting replacement styles or relying on host rendering time.
+            animation.pause();
+            const phases = [0, 240, 600, 1200, 2000, 2400].map(at => {
+              animation.currentTime = at;
+              return { at, color: getComputedStyle(field).borderColor };
+            });
+            animation.currentTime = 600;
+            return { duration, heldFrames, phases };
           }));
-          for (const animation of animationFacts) assert.deepEqual(animation, { duration: 2400, heldFrames: [0, 0.25].map(offset => ({
-            offset, colors: Array(4).fill('rgb(214, 178, 94)')
-          })) }, 'actual applied CSS keyframes retain gold through the initial 25%');
+          for (const animation of animationFacts) {
+            assert.deepEqual({ duration: animation.duration, heldFrames: animation.heldFrames }, {
+              duration: 2400, heldFrames: [0.2, 0.35].map(offset => ({ offset, colors: Array(4).fill('rgb(214, 178, 94)') }))
+            }, 'actual applied CSS keyframes gently reach and briefly hold the gold accent');
+            const colors = animation.phases.map(phase => phase.color), base = colors[0];
+            const distance = color => Math.hypot(...color.match(/[\d.]+/g).slice(0, 3).map((value, index) => Number(value) - Number(base.match(/[\d.]+/g)[index])));
+            assert.notEqual(base, 'rgb(214, 178, 94)', 'accent starts at the normal field color instead of flashing gold immediately');
+            assert.ok(distance(colors[1]) > 0 && distance(colors[1]) < distance(colors[2]), 'the real240ms warm-in is intermediate');
+            assert.equal(colors[2], 'rgb(214, 178, 94)');
+            assert.ok(distance(colors[3]) > distance(colors[4]) && distance(colors[3]) < distance(colors[2]), 'gold is already fading when the hint begins at1200ms and keeps softening during its800ms reveal');
+            assert.equal(colors[5], base, 'accent returns to the underlying field style without an end snap');
+          }
+          if (process.env.M4_SCREENSHOT_DIR) for (const phase of [240, 480]) {
+            await accents(page).evaluateAll((fields, phase) => {
+              for (const field of fields) field.getAnimations().find(animation => animation.animationName === 'mediaAdviceTransferField').currentTime = phase;
+            }, phase);
+            await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-visible-accent-${width}-controlled-phase${phase}.png` });
+          }
+          await accents(page).evaluateAll(fields => {
+            for (const field of fields) field.getAnimations().find(animation => animation.animationName === 'mediaAdviceTransferField').currentTime = 600;
+          });
         }
         await page.clock.fastForward(100);
         const colors = await accents(page).evaluateAll(fields => fields.map(field => getComputedStyle(field).borderColor));
-        assert.deepEqual(colors, ['rgb(214, 178, 94)', 'rgb(214, 178, 94)'], 'gold remains visible during the initial held phase');
+        assert.deepEqual(colors, ['rgb(214, 178, 94)', 'rgb(214, 178, 94)'], 'normal motion holds the real CSS phase at600ms; reduced motion has an immediate static accent');
         const revealCalls = await page.evaluate(() => authoredRevealCalls);
         if (motion === 'reduce') assert.deepEqual(revealCalls.map(call => call.kind), ['scrollBy'], 'reduced motion reveals the needed range once without animation');
         else {
           assert.ok(revealCalls.length > 1 && revealCalls.every(call => call.kind === 'scrollTo'), 'normal reveal is a coordinated series of owned frames');
           const direction = Math.sign(revealCalls.at(-1).to - revealCalls[0].from), total = Math.abs(revealCalls.at(-1).to - revealCalls[0].from);
-          assert.ok(revealCalls.every(call => Math.sign(call.to - call.from) === direction), 'owned frames progress monotonically toward the fields');
+          assert.ok(revealCalls.every(call => Math.sign(call.to - call.from) === direction || call.to === call.from), 'owned frames progress monotonically without overshoot or bounce');
           assert.ok(Math.max(...revealCalls.map(call => Math.abs(call.to - call.from))) < total, 'no frame performs the whole reveal as an instant jump');
-          assert.ok(revealCalls.at(-1).at - revealCalls[0].at <= 200, 'the one owned reveal stays within its180ms duration plus frame rounding');
+          const started = revealCalls[0].at, duration = revealCalls.at(-1).at - started;
+          assert.ok(duration >= 600 && duration <= 620, 'the one calm reveal occupies600ms plus at most one frame');
+          const fractionAt = elapsed => {
+            const closest = revealCalls.reduce((best, call) => Math.abs(call.at - started - elapsed) < Math.abs(best.at - started - elapsed) ? call : best);
+            return Math.abs(closest.to - revealCalls[0].from) / total;
+          };
+          assert.ok(fractionAt(100) > 0 && fractionAt(100) < 0.1, 'the first100ms ease into motion without a fast initial jump');
+          assert.ok(fractionAt(300) > 0.4 && fractionAt(300) < 0.6, 'the middle of the reveal carries most of the movement');
+          assert.ok(fractionAt(500) > 0.9 && fractionAt(500) < 1, 'the last100ms ease gently into the exact target');
         }
-        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-visible-accent-${width}-${motion}-${motion === 'no-preference' ? 'controlled-phase100' : 'static'}.png` });
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-visible-accent-${width}-${motion}-${motion === 'no-preference' ? 'controlled-phase600' : 'static'}.png` });
         if (motion === 'no-preference') {
           await page.clock.fastForward(1100);
           assert.equal(await announcement(page).textContent(), '');
@@ -909,7 +940,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const delta = width <= 480 && beforeViewport.panel.height <= beforeViewport.height + 0.5
           ? beforeViewport.panel.top - beforeViewport.top : before.urlTop - 12;
         if (interrupted) {
-          await page.clock.runFor(80);
+          await page.clock.runFor(300);
           const partial = await page.evaluate(() => ({ y: scrollY, scrolling: mediaAdviceTransferFeedback?.scrolling }));
           assert.equal(partial.scrolling, true); assert.notEqual(partial.y, before.y);
           assert.ok(Math.abs(partial.y - before.y) < Math.abs(delta), 'an intermediate frame never completes the entire card or fallback reveal');
@@ -942,7 +973,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
     await t.test('closing the form during its owned reveal cancels every remaining scroll frame', async t => {
       const { page, state } = await setup(t, 375, { height: 812, isMobile: true, entryAtTop: true });
       await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
-      await page.clock.runFor(80);
+      await page.clock.runFor(300);
       assert.equal(await page.evaluate(() => mediaAdviceTransferFeedback?.scrolling), true);
       await watchLateSaveFocus(page);
       await page.evaluate(() => {

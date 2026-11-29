@@ -4201,11 +4201,11 @@ body.invite-page.app-ready .container {
 .media-advice-transfer-status:empty { margin: 0; }
 .media-advice-transfer-status.is-success { color: #bce0bb; }
 .media-advice-transfer-status.is-pending { opacity: 0; }
-.media-advice-transfer-status.is-revealing { animation: mediaAdviceTransferHint 800ms ease-out; }
+.media-advice-transfer-status.is-revealing { animation: mediaAdviceTransferHint 800ms ease-in-out; }
 #submitButton:focus { outline: 3px solid #d8bf7e; outline-offset: 3px; }
-.media-advice-transferred-field { animation: mediaAdviceTransferField 2400ms ease-out; }
+.media-advice-transferred-field { animation: mediaAdviceTransferField 2400ms ease-in-out; }
 @keyframes mediaAdviceTransferField {
-  0%, 25% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
+  20%, 35% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
 }
 @keyframes mediaAdviceTransferHint {
   from { opacity: 0; }

@@ -452,8 +452,8 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
       if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
       revealed();
     } else if (delta) {
-      // Own every scroll frame so closing/resetting the form cannot leave a
-      // native smooth scroll running. User interaction stops further movement.
+      // A calm rest-to-rest reveal hands off to the field's gradual accent.
+      // Own every frame so closing/resetting or user interaction can stop it.
       const initialY = window.scrollY; let started;
       feedback.scrolling = true;
       const reveal = time => {
@@ -462,8 +462,9 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
         if (!current()) return clearMediaAdviceTransferStatus();
         if (feedback.interacted) return painted();
         started ??= time;
-        const progress = Math.min((time - started) / 180, 1);
-        window.scrollTo({ top: initialY + delta * (1 - (1 - progress) ** 3), behavior: 'instant' });
+        const progress = Math.min((time - started) / 600, 1);
+        const eased = progress ** 3 * (progress * (progress * 6 - 15) + 10);
+        window.scrollTo({ top: initialY + delta * eased, behavior: 'instant' });
         if (progress < 1) feedback.frame = requestAnimationFrame(reveal);
         else painted();
       };
