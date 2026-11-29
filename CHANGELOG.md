@@ -4,6 +4,31 @@ This file records user-visible and operational changes to Movie Wishlist. The
 v1.3.1 section is derived from the repository diff between `v1.3.0` and the
 reviewed production baseline.
 
+## [1.4.3]
+
+Prepared on **2026-11-29**. Final candidate checks, the published production
+commit, annotated tag and Release are recorded by the release workflow; this
+preparation date is not a publication timestamp.
+
+### Changed
+
+- Align the **«Поради Миколи»** button with the site's muted gold group accents:
+  a subtle warm background, a restrained gold border and matching text/icon
+  color. Normal, fine-pointer hover and touch-hover states retain readable
+  contrast beside the primary Add/Save action.
+- Use **15 px / 600** typography with the same font family as adjacent form
+  buttons. Reduce the catalogue-card drawing by a further **6%**, keeping its
+  proportions, layout slot and spacing.
+
+### Boundaries
+
+- Button dimensions, the 44 px touch target, visible keyboard focus and the
+  transfer/Save behavior remain unchanged. Search/source rules, permissions,
+  request budgets, dependencies, database objects and configuration are unchanged.
+- Existing source-claim, recovery, Advice Room and deferred physical-media
+  limitations remain; all ten compatibility forwarders are retained.
+- [Patch scope, evidence and known limits](docs/releases/1.4.3/README.md).
+
 ## [1.4.2]
 
 Prepared on **2026-11-29**. The release PR, verified production deploy and
