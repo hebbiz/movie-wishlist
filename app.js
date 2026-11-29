@@ -308,14 +308,25 @@ function clearMediaAdviceTransferStatus() {
 }
 
 function mediaAdviceTransferRevealDelta(fields) {
-  const rects = fields.map(field => field.getBoundingClientRect());
   const viewport = window.visualViewport;
+  const mobile = window.matchMedia('(max-width: 480px)').matches;
+  const viewportTop = viewport?.offsetTop ?? 0, viewportHeight = viewport?.height ?? window.innerHeight;
+  const panel = formPanel.getBoundingClientRect();
+  if (mobile && panel.height <= viewportHeight + 0.5) {
+    // A fitting card includes its heading, Save, reminder and return button.
+    // Align the whole card rather than centering only its changed fields.
+    const root = document.scrollingElement ?? document.documentElement;
+    const target = Math.min(Math.max(0, window.scrollY + panel.top - viewportTop), Math.max(0, root.scrollHeight - root.clientHeight));
+    return target - window.scrollY;
+  }
+  const rects = (fields.length ? fields : [submitButton]).map(field => field.getBoundingClientRect());
   const visibleTop = (viewport?.offsetTop ?? 0) + 12;
   const visibleBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 12;
   let top = Math.min(...rects.map(rect => rect.top)), bottom = Math.max(...rects.map(rect => rect.bottom));
   // The invisible visual hint already occupies its final wrapped height.
   const status = document.getElementById('mediaAdviceTransferStatus');
-  const futureBottom = Math.max(bottom, status.getBoundingClientRect().bottom);
+  const futureBottom = Math.max(bottom, status.getBoundingClientRect().bottom,
+    mobile && cancelEditButton.getClientRects().length ? cancelEditButton.getBoundingClientRect().bottom : bottom);
   // Prefer one reveal for fields + Save + hint. A short viewport first shows
   // the changed fields, rather than spending their whole accent offscreen.
   if (futureBottom - top <= visibleBottom - visibleTop) bottom = futureBottom;
@@ -411,25 +422,26 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
     if (!current()) return clearMediaAdviceTransferStatus();
     if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
     feedback.scrolling = false;
-    if (fields.length && !feedback.interacted) {
+    if (!feedback.interacted) {
       const delta = mediaAdviceTransferRevealDelta(fields);
       if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
     }
-    beginAccent();
+    if (fields.length) beginAccent(); else finish();
   }, { signal: feedback.events.signal });
-  if (fields.length) {
+  const delta = fields.length || window.matchMedia('(max-width: 480px)').matches ? mediaAdviceTransferRevealDelta(fields) : 0;
+  if (fields.length || delta) {
+    const revealed = fields.length ? beginAccent : finish;
     const painted = () => {
       feedback.scrolling = false;
       feedback.frame = requestAnimationFrame(() => {
         if (mediaAdviceTransferFeedback !== feedback) return;
         if (!current()) return clearMediaAdviceTransferStatus();
-        feedback.frame = requestAnimationFrame(beginAccent);
+        feedback.frame = requestAnimationFrame(revealed);
       });
     };
-    const delta = mediaAdviceTransferRevealDelta(fields);
     if (reducedMotion.matches) {
       if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
-      beginAccent();
+      revealed();
     } else if (delta) {
       // Own every scroll frame so closing/resetting the form cannot leave a
       // native smooth scroll running. User interaction stops further movement.
@@ -449,7 +461,7 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
       feedback.frame = requestAnimationFrame(reveal);
     } else painted();
   }
-  if (!fields.length) {
+  if (!fields.length && !delta) {
     finish();
   }
 }

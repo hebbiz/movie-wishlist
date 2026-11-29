@@ -90,6 +90,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         movies = [selected];
         if (options.add) {
           resetFormMode(); formPanel.style.display = 'block'; showAddFormButton.style.display = 'none';
+          cancelEditButton.style.display = 'block';
           document.getElementById('imdb_url').value = selected.imdb_url;
           document.getElementById('title').value = selected.title; document.getElementById('year').value = selected.year;
           document.getElementById('recommended_medium').value = selected.recommended_medium;
@@ -181,6 +182,30 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       }));
       for (const rect of geometry) assert.ok(rect.top >= -0.5 && rect.bottom <= rect.viewport + 0.5,
         `${rect.id} stays vertically visible after automatic focus`);
+    }
+    async function returnViewport(page) {
+      return page.evaluate(() => {
+        const viewport = visualViewport, top = viewport?.offsetTop ?? 0, height = viewport?.height ?? innerHeight;
+        const rect = element => { const value = element.getBoundingClientRect(); return { top: value.top, bottom: value.bottom, height: value.height }; };
+        const root = document.scrollingElement ?? document.documentElement;
+        return { top, bottom: top + height, height, width: innerWidth, y: scrollY, maxY: Math.max(0, root.scrollHeight - root.clientHeight),
+          panel: rect(formPanel), save: rect(submitButton), hint: rect(document.getElementById('mediaAdviceTransferStatus')),
+          cancel: rect(cancelEditButton), fields: ['recommended_medium', 'purchase_url'].map(id => ({ id, ...rect(document.getElementById(id)) })) };
+      });
+    }
+    function assertMobileReturnViewport(after, before, { noOp = false } = {}) {
+      assert.ok(after.width <= 480);
+      if (before.panel.height <= before.height + 0.5) {
+        const targetY = Math.min(Math.max(0, before.y + before.panel.top - before.top), before.maxY);
+        assert.ok(Math.abs(after.y - targetY) <= 1, 'a fitting mobile card aligns to the visual viewport top within document scroll bounds');
+        assert.ok(after.panel.top >= after.top - 1 && after.panel.bottom <= after.bottom + 1, 'the complete mobile card fits onscreen');
+      } else {
+        assert.ok(after.panel.height > after.height + 0.5, 'oversized card fallback does not compress or hide the form');
+        for (const field of noOp ? [] : after.fields) assert.ok(field.top >= after.top && field.bottom <= after.bottom,
+          `${field.id} remains in the oversized card's nearest transfer range`);
+      }
+      for (const key of ['save', 'hint', 'cancel']) assert.ok(after[key].height > 0 && after[key].top >= after.top - 1 && after[key].bottom <= after.bottom + 1,
+        `${key} remains onscreen after mobile return`);
     }
     async function eventually(page, predicate, message) {
       for (let attempt = 0; attempt < 100; attempt++) {
@@ -873,18 +898,21 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
     });
 
-    await t.test('owned viewport movement follows only the changed URL and stops when the user interacts', async t => {
-      for (const interrupted of [false, true]) {
-        const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true, medium: 'Apple TV / iTunes' });
+    await t.test('owned viewport movement follows the mobile card or desktop URL fallback and stops when the user interacts', async t => {
+      for (const [width, height, isMobile] of [[420, 912, true], [1280, 900, false]]) for (const interrupted of [false, true]) {
+        const { page, state } = await setup(t, width, { height, isMobile, entryAtTop: true, medium: 'Apple TV / iTunes' });
         await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+        const beforeViewport = await returnViewport(page);
         const before = await page.evaluate(() => ({ y: scrollY, urlTop: document.getElementById('purchase_url').getBoundingClientRect().top,
           mediumBottom: document.getElementById('recommended_medium').getBoundingClientRect().bottom, scrolling: mediaAdviceTransferFeedback?.scrolling }));
         assert.equal(before.scrolling, true); assert.ok(before.urlTop < 0 && before.mediumBottom < 0);
+        const delta = width <= 480 && beforeViewport.panel.height <= beforeViewport.height + 0.5
+          ? beforeViewport.panel.top - beforeViewport.top : before.urlTop - 12;
         if (interrupted) {
           await page.clock.runFor(80);
           const partial = await page.evaluate(() => ({ y: scrollY, scrolling: mediaAdviceTransferFeedback?.scrolling }));
           assert.equal(partial.scrolling, true); assert.notEqual(partial.y, before.y);
-          assert.ok(Math.abs(partial.y - before.y) < Math.abs(before.urlTop - 12), 'an intermediate frame never completes the entire URL reveal');
+          assert.ok(Math.abs(partial.y - before.y) < Math.abs(delta), 'an intermediate frame never completes the entire card or fallback reveal');
           await page.evaluate(() => document.dispatchEvent(new Event('wheel', { bubbles: true })));
           await beginAccent(page);
           assert.equal(await page.evaluate(() => scrollY), partial.y, 'user interaction cancels remaining owned scroll frames');
@@ -895,9 +923,12 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           await finishReveal(page);
           const after = await page.evaluate(() => ({ y: scrollY, urlTop: document.getElementById('purchase_url').getBoundingClientRect().top,
             mediumBottom: document.getElementById('recommended_medium').getBoundingClientRect().bottom }));
-          assert.ok(Math.abs(after.urlTop - 12) <= 1, 'the changed URL receives the nearest viewport inset');
-          assert.ok(after.mediumBottom < 0, 'an unchanged medium above the URL is not included in the reveal range');
-          assert.ok(Math.abs(after.y - (before.y + before.urlTop - 12)) <= 1);
+          if (isMobile) assertMobileReturnViewport(await returnViewport(page), beforeViewport);
+          else {
+            assert.ok(Math.abs(after.urlTop - 12) <= 1, 'desktop keeps the changed URL at its existing nearest viewport inset');
+            assert.ok(after.mediumBottom < 0, 'desktop does not include an unchanged medium in its fallback reveal range');
+          }
+          assert.ok(Math.abs(after.y - (before.y + delta)) <= 1);
           await beginAccent(page);
           assert.deepEqual(await highlightedFields(page), ['purchase_url']);
           await page.clock.fastForward(2400);
@@ -926,5 +957,48 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await assertFeedbackCleared(page); await assertNoLateSaveFocus(page, focus);
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
+    });
+
+    const mobileReturns = [
+      ...[[375, 812], [420, 912], [375, 667]].flatMap(([width, height]) => ['add', 'edit'].map(kind => ({ width, height, kind, motion: 'no-preference' }))),
+      { width: 420, height: 912, kind: 'add', motion: 'reduce' },
+      { width: 375, height: 667, kind: 'edit', motion: 'reduce' },
+      { width: 420, height: 912, kind: 'no-op', motion: 'no-preference' },
+      { width: 375, height: 667, kind: 'no-op', motion: 'no-preference' },
+    ];
+    for (const scenario of mobileReturns) await t.test(`mobile whole-card fit or oversized fallback / ${scenario.width}x${scenario.height} / ${scenario.kind} / ${scenario.motion}`, async t => {
+      const noOp = scenario.kind === 'no-op', replacing = scenario.kind === 'edit';
+      const { page, state } = await setup(t, scenario.width, { height: scenario.height, isMobile: true, entryAtTop: true,
+        reducedMotion: scenario.motion, add: scenario.kind === 'add', medium: noOp ? 'Apple TV / iTunes' : replacing ? 'DVD' : '',
+        url: noOp ? href : replacing ? oldHref : '' });
+      await pauseClock(page);
+      if (replacing) {
+        await choose(page).evaluate(button => button.click());
+        await apply(page).evaluate(button => button.click());
+        await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'replacement should finish authorization');
+        if (await page.evaluate(() => mediaAdviceController.dialog.open)) await page.clock.fastForward(180);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'authorized replacement should return to the form');
+      } else await transferWithoutReplacement(page, { advanceFrames: false });
+      const before = await returnViewport(page), prepared = await feedbackLayout(page);
+      assert.ok(before.cancel.height > 0, 'fixture preserves the real Add/Edit return button');
+      await finishReveal(page);
+      assertMobileReturnViewport(await returnViewport(page), before, { noOp });
+      await assertLayoutStable(page, prepared);
+      if (scenario.motion === 'no-preference' && !noOp) assert.deepEqual(await highlightedFields(page), [], 'fit positioning completes before changed fields animate');
+      if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/mobile-card-${scenario.width}-${scenario.height}-${scenario.kind}-${scenario.motion}-positioned.png` });
+      await beginAccent(page);
+      assert.deepEqual(await highlightedFields(page), noOp ? [] : ['purchase_url', 'recommended_medium']);
+      if (!noOp) await page.clock.fastForward(scenario.motion === 'reduce' ? 700 : 2400);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assertMobileReturnViewport(await returnViewport(page), before, { noOp });
+      await assertLayoutStable(page, prepared);
+      assert.equal(await page.locator('#purchase_url').inputValue(), href);
+      assert.equal(await page.locator('#recommended_medium').inputValue(), 'Apple TV / iTunes');
+      const text = await page.locator('#mediaAdviceTransferStatus').textContent();
+      if (noOp) assert.match(text, /вже є у формі.*не змінено/);
+      else assert.ok(text.includes(scenario.kind === 'add' ? 'Додати' : 'Зберегти зміни'));
+      assert.equal(await announcement(page).textContent(), text);
+      if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/mobile-card-${scenario.width}-${scenario.height}-${scenario.kind}-${scenario.motion}-complete.png` });
+      await localOnly(page, state);
     });
   });
