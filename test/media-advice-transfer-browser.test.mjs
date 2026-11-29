@@ -63,6 +63,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         rows: options.rows ?? [row()] };
       const context = await browser.newContext({ viewport: { width, height: options.height ?? (width <= 480 ? 812 : 900) },
         isMobile: !!options.isMobile, hasTouch: !!options.isMobile,
+        deviceScaleFactor: options.deviceScaleFactor ?? 1,
         reducedMotion: options.reducedMotion ?? 'no-preference', serviceWorkers: 'block' });
       t.after(async () => { state.pending.splice(0).forEach(resolve => resolve()); await context.close(); });
       await context.addInitScript(() => {
@@ -127,6 +128,12 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await page.locator('#purchase_url').focus(); await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement.id), 'mediaAdviceEntry', 'ordinary Tab navigation reaches the advice entry');
         assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), true);
+        // Chromium reports this 1.5px CSS outline as 1px at both tested DPRs.
+        assert.deepEqual(await page.locator('#mediaAdviceEntry').evaluate(button => {
+          const style = getComputedStyle(button);
+          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle };
+        }), { width: '1px', offset: '2px', kind: 'solid' },
+        'keyboard focus remains visible with the lighter form accent at the selected pixel density');
         await page.keyboard.press('Enter');
       } else if (options.inputMethod === 'neutral-input') {
         // A non-focusing activation leaves the input as the original invoker.
@@ -1083,7 +1090,11 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await t.test(`native input transfer focuses the form action and leaves a neutral catalogue entry / ${kind} / ${method} / ${motion}`, async t => {
         const width = method === 'touch' ? 420 : 1280;
         const { page, state } = await setup(t, width, { height: method === 'touch' ? 912 : 900, isMobile: method === 'touch',
+          // HiDPI emulation preserves the actual half-CSS-pixel outline. This
+          // remains a local browser test, not a physical-device verification.
+          deviceScaleFactor: 2,
           inputMethod: method, reducedMotion: motion, add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
+        assert.equal(await page.evaluate(() => devicePixelRatio), 2);
         await pauseClock(page); await watchLateSaveFocus(page);
         await page.evaluate(() => {
           window.authoredPostTransferInputs = [];
@@ -1101,7 +1112,10 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'real focus reaches the current Add/Save action');
         assert.equal(await page.locator('#submitButton').innerText(), kind === 'add' ? 'Додати' : 'Зберегти зміни');
-        assert.equal(await page.locator('#submitButton').evaluate(button => getComputedStyle(button).outlineWidth), '3px');
+        assert.deepEqual(await page.locator('#submitButton').evaluate(button => {
+          const style = getComputedStyle(button);
+          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle };
+        }), { width: '1px', offset: '2px', kind: 'solid' }, 'the final form action uses the same light, visible focus accent');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
         assert.deepEqual(await page.evaluate(() => authoredPostTransferInputs), [], 'automatic feedback never focuses an input or asks for a mobile keyboard');
         assert.equal(await page.evaluate(() => scrollY), settledY, 'final focus does not add another viewport movement');
@@ -1113,9 +1127,16 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         }
         const icon = await entry.evaluate(button => {
           const svg = button.querySelector('svg'), rect = svg?.getBoundingClientRect(), bounds = button.getBoundingClientRect(), style = getComputedStyle(button);
+          const outline = svg?.querySelector('path')?.getBBox();
           return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
             outline: style.outlineStyle,
             decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
+            viewWidth: svg?.viewBox.baseVal.width, viewHeight: svg?.viewBox.baseVal.height,
+            cardWidth: outline?.width, cardHeight: outline?.height,
+            drawingFits: !!svg && [...svg.querySelectorAll('path')].every(path => {
+              const box = path.getBBox(), view = svg.viewBox.baseVal;
+              return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
+            }),
             fits: !!rect && rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom,
             tapHeight: bounds.height, overflow: button.scrollWidth > button.clientWidth + 1 };
         });
@@ -1123,7 +1144,11 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           { active: false, visibleFocus: false, background: 'rgba(0, 0, 0, 0)' }, 'the advice entry has no retained focus or selected-looking background');
         assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
         assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.width, height: icon.height },
-          { decorative: 'true', focusable: 'false', width: 22, height: 22 });
+          { decorative: 'true', focusable: 'false', width: 24, height: 22 });
+        assert.deepEqual({ width: icon.viewWidth, height: icon.viewHeight }, { width: 26, height: 24 });
+        assert.equal(icon.cardWidth, 20, 'the real catalogue outline is wider inside its viewport');
+        assert.ok(icon.cardHeight < icon.cardWidth, 'the shortened tab keeps a compact, wider card silhouette');
+        assert.equal(icon.drawingFits, true, 'card, shallow tab and star stay inside the SVG viewport');
         assert.ok(icon.fits && icon.tapHeight >= 44 && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         if (method === 'keyboard') {
@@ -1242,7 +1267,8 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(await page.evaluate(() => authoredRestoredFeedback.interacted), false);
       assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
       assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
-      assert.equal(await page.locator('#submitButton').evaluate(button => getComputedStyle(button).outlineWidth), '3px');
+      // Retain the measured thin outline at the default pixel density too.
+      assert.equal(await page.locator('#submitButton').evaluate(button => getComputedStyle(button).outlineWidth), '1px');
       assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
       await localOnly(page, state);
     });
