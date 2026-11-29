@@ -5,12 +5,12 @@ keeps shared lists for families, friends and communities, preserves the context
 of personal recommendations, and offers a user-scoped Social Advice catalogue
 plus Mykola's guided movie selection flow.
 
-Version **v1.4.0** records **«Поради носіїв Миколи»** in limited production
-beta, promoted through [#234](https://github.com/hebbiz/movie-wishlist/pull/234).
-Mykola and his other movie-selection/recommendation flows existed before this
-release. Release documentation was prepared on **2026-11-11**; tag and GitHub
-Release completion are recorded separately. See the
-[release notes](docs/releases/1.4.0/README.md).
+Version **v1.4.2** refines choosing and transferring **«Поради носіїв Миколи»**
+into a movie form, with safer replacement review, calmer feedback and clearer
+focus. See the [release notes and validation boundaries](docs/releases/1.4.2/README.md).
+The streaming advice remains a limited beta introduced through
+[#234](https://github.com/hebbiz/movie-wishlist/pull/234) in v1.4.0. Mykola and
+his other movie-selection/recommendation flows existed before that release.
 
 ## Product boundaries
 
@@ -26,9 +26,19 @@ Release completion are recorded separately. See the
 
 «Поради носіїв Миколи» searches digital offers in the Ukrainian context and
 presents what TMDb, Movie of the Night and Kinobaza report about availability,
-Ukrainian audio and Ukrainian subtitles. The user can choose a service/link,
-review the transfer preview and copy the exact selected URL into a movie card;
-the card's ordinary Save remains separate and requires existing editing rights.
+Ukrainian audio and Ukrainian subtitles. The user can choose a service/link and
+transfer the exact selected URL and recommended medium into the local movie
+form. Empty or identical fields need no replacement confirmation; replacing an
+existing value opens a compact review of only the actual changes. An existing
+URL is preserved when the choice has no usable new URL, unless clearing is
+explicitly selected. Stale results still require review, and authorization is
+checked before applying the transfer.
+
+The form then highlights changed fields and shows a persistent reminder to
+use its ordinary **«Додати» / «Зберегти зміни»** button. Focus follows the visual
+sequence unless the user has interacted elsewhere; reduced motion is supported.
+Transfer never performs Save or writes to Supabase. Normal card editing and
+saving rights remain separate from advice access.
 
 These are **source claims**, not viewing entitlement, guaranteed current
 availability or independently verified tracks for a particular offer. Missing,
@@ -36,22 +46,24 @@ conflicting and separate offer data must not be treated as interchangeable.
 Physical-edition search is deferred; the pilot's decisions and evidence are
 preserved in [the physical-media handoff](docs/m4-physical-media-handoff.md).
 
-The owner confirmed one production flow for **«Форсаж 6» / Fast & Furious 6**:
+Historical production evidence: the owner confirmed one flow for
+**«Форсаж 6» / Fast & Furious 6**:
 get advice, transfer a link, save the card and see that link when editing it
 again. This is owner-reported evidence, not an independent smoke test or full
 validation of every source, service, device or failure scenario.
 
 ### Known release limits
 
-- The production diagnostic report shows **`Commit: unknown`**. The #234 merge
-  records the source promotion, not an attested runtime commit in that report.
+- An earlier production diagnostic report showed **`Commit: unknown`**. That
+  report does not attest a later runtime; verify the actual published commit
+  through Netlify and record the scope of each new smoke test.
 - Full restore verification remains **`verified:false`** because of unresolved
   ACL/schema differences; narrower M4 results do not establish full database or
   Supabase-project recovery. See the [checkpoint evidence](docs/recovery-playbook.md#checkpoint-specific-evidence).
 - Advice Room access policy needs separate follow-up. This is distinct from
   the streaming beta's personal feature flag and existing transfer/save rights.
-- Technical-debt follow-ups are candidates for a later release, tentatively
-  **1.4.1**; neither that release's scope nor its timing is promised.
+- Remaining technical debt requires separately scoped follow-up; neither its
+  release version nor timing is promised by the v1.4.2 UX changes.
 
 ## Stack
 
@@ -325,6 +337,7 @@ develop work, the release PR and rollback safeguards.
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
+- [v1.4.2 release notes and validation boundaries](docs/releases/1.4.2/README.md)
 - [v1.4.1 release preparation](docs/releases/1.4.1/README.md)
 - [v1.4.0 release notes](docs/releases/1.4.0/README.md)
 - [Local database backup/restore playbook and safety boundaries](docs/recovery-playbook.md)

@@ -4,6 +4,49 @@ This file records user-visible and operational changes to Movie Wishlist. The
 v1.3.1 section is derived from the repository diff between `v1.3.0` and the
 reviewed production baseline.
 
+## [1.4.2]
+
+Prepared on **2026-11-29**. The release PR, verified production deploy and
+annotated tag record completion after the corresponding checks; this preparation
+date is not a claim about publication time.
+
+Earlier entries retain their preparation wording. The completed v1.4.1 release
+is recorded in its [published Release](https://github.com/hebbiz/movie-wishlist/releases/tag/v1.4.1).
+
+### Changed
+
+- Compare the actual transfer values with the current movie form. Additions and
+  exact no-ops no longer require replacement confirmation; existing values get
+  a compact **«Оновити картку?»** review showing only changed fields and full URL
+  details when relevant.
+- Keep an existing URL by default when the selected advice has no usable new
+  link. Clearing remains an explicit choice with a warning. The chosen transfer
+  plan and exact URL stay fixed across the authorization check.
+- Keep the advice dialog stable while access is checked, then return smoothly
+  to the form. Changed fields receive a gradual gold accent and a persistent
+  reminder to save; focus moves to the form action unless the user has taken
+  control. Reduced motion, cancellation and context-change guards remain.
+- Add a compact catalogue-card icon and a quieter secondary button style while
+  retaining the button's touch area and visible keyboard focus.
+- Use a natural introduction for one displayed service, with cautious wording
+  when availability is not established. Existing language/conflict caveats,
+  grouping and zero/multiple-service behavior remain.
+- Record direct work on `develop` in the Git workflow and root Codex rules;
+  promotion to `main` remains a separately authorized release operation.
+
+### Boundaries
+
+- Transfer changes only the local recommended-medium and URL fields. Ordinary
+  Add/Save remains separate; access checks, stale-result review and exact-link
+  protection are retained.
+- Source claims are not viewing entitlement or guaranteed availability/tracks.
+  Source adapters, identity gates, request budgets, database objects and
+  deployment configuration are unchanged by this release scope.
+- Physical-media search remains deferred, and all ten compatibility forwarders
+  remain. Existing recovery and Advice Room follow-ups are not resolved by these
+  UX changes.
+- [Release scope, evidence and known limits](docs/releases/1.4.2/README.md).
+
 ## [1.4.1] — prepared, not released
 
 ### Changed
