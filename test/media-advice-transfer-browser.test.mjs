@@ -1001,4 +1001,79 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/mobile-card-${scenario.width}-${scenario.height}-${scenario.kind}-${scenario.motion}-complete.png` });
       await localOnly(page, state);
     });
+
+    for (const elapsed of [0, 80]) await t.test(`native return-anchor restoration preserves owned reveal and Save focus / ${elapsed}ms`, async t => {
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true, add: true });
+      await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+      if (elapsed) await page.clock.runFor(elapsed);
+      const before = await returnViewport(page);
+      await watchLateSaveFocus(page);
+      const restored = await page.evaluate(() => {
+        const anchor = document.activeElement, feedback = mediaAdviceTransferFeedback, key = JSON.stringify(mediaAdviceContext()), events = [];
+        const capture = event => events.push({ type: event.type, targetWindow: event.target === window,
+          target: event.target.id, trusted: event.isTrusted });
+        window.addEventListener('blur', capture, { capture: true, once: true });
+        document.addEventListener('focusin', capture, { capture: true, once: true });
+        // A native focus lifecycle can restore the same return anchor without
+        // pointer/key input. This control does not claim Safari emitted it.
+        anchor.blur(); anchor.focus({ preventScroll: true });
+        window.authoredRestoredFeedback = feedback;
+        return { anchor: anchor.id, sameActive: document.activeElement === anchor, sameContext: key === JSON.stringify(mediaAdviceContext()),
+          interacted: feedback.interacted, scrolling: feedback.scrolling, events };
+      });
+      assert.equal(restored.anchor, 'mediaAdviceEntry'); assert.equal(restored.sameActive, true); assert.equal(restored.sameContext, true);
+      assert.deepEqual(restored.events, [
+        { type: 'blur', targetWindow: false, target: 'mediaAdviceEntry', trusted: true },
+        { type: 'focusin', targetWindow: false, target: 'mediaAdviceEntry', trusted: true },
+      ]);
+      assert.equal(restored.interacted, false, 'native restoration is not mistaken for new user intent');
+      assert.equal(restored.scrolling, true, 'owned reveal remains active after restoration');
+      assert.equal(await page.evaluate(() => scrollY), before.y, 'restoring focus uses preventScroll');
+      await beginAccent(page);
+      assertMobileReturnViewport(await returnViewport(page), before);
+      await page.clock.fastForward(2400);
+      assert.equal(await page.evaluate(() => authoredRestoredFeedback.interacted), false);
+      assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      assert.equal(await page.locator('#submitButton').evaluate(button => getComputedStyle(button).outlineWidth), '3px');
+      assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
+      await localOnly(page, state);
+    });
+
+    await t.test('hidden-child blur and redundant same-anchor focusin do not acquire user interaction ownership', async t => {
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true, add: true });
+      await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+      const before = await returnViewport(page);
+      await watchLateSaveFocus(page);
+      const unchanged = await page.evaluate(() => {
+        const anchor = document.activeElement, hidden = mediaAdviceController.dialog.querySelector('button'), feedback = mediaAdviceTransferFeedback;
+        const hiddenChild = hidden.getClientRects().length === 0;
+        hidden.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: anchor }));
+        anchor.dispatchEvent(new FocusEvent('focusin', { bubbles: true, relatedTarget: anchor }));
+        return { hiddenChild, sameActive: document.activeElement === anchor, interacted: feedback.interacted };
+      });
+      assert.deepEqual(unchanged, { hiddenChild: true, sameActive: true, interacted: false });
+      await beginAccent(page);
+      assertMobileReturnViewport(await returnViewport(page), before);
+      await page.clock.fastForward(2400);
+      assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+      await localOnly(page, state);
+      for (const control of ['window-blur', 'other-control-focus']) {
+        const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true, add: true });
+        await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+        await watchLateSaveFocus(page);
+        const ownership = await page.evaluate(control => {
+          if (control === 'window-blur') window.dispatchEvent(new Event('blur'));
+          else document.getElementById('added_by').focus({ preventScroll: true });
+          return { interacted: mediaAdviceTransferFeedback.interacted, active: document.activeElement.id, y: scrollY };
+        }, control);
+        assert.equal(ownership.interacted, true, `${control} still cancels automatic navigation`);
+        await beginAccent(page); await page.clock.fastForward(2400);
+        assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0);
+        assert.equal(await page.evaluate(() => document.activeElement.id), ownership.active);
+        assert.equal(await page.evaluate(() => scrollY), ownership.y);
+        await localOnly(page, state);
+      }
+    });
   });

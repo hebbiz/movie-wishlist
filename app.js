@@ -362,8 +362,17 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
     !!mediaAdviceContext() && movieForm.getClientRects().length > 0 && !mediaAdviceController?.dialog.open;
   const interacted = () => { feedback.interacted = true; };
   const options = { capture: true, passive: true, signal: feedback.events.signal };
-  for (const event of ['pointerdown', 'keydown', 'focusin', 'input', 'wheel', 'touchstart']) document.addEventListener(event, interacted, options);
-  window.addEventListener('blur', interacted, options);
+  for (const event of ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart']) document.addEventListener(event, interacted, options);
+  document.addEventListener('focusin', event => {
+    // A dialog can finish restoring its existing return anchor after close().
+    // Only a move to a different control gives up our pending reveal/focus.
+    if (event.target !== returnFocus || document.activeElement !== returnFocus) interacted();
+  }, options);
+  window.addEventListener('blur', event => {
+    // Capture also sees descendant blur events during native focus restoration.
+    // Losing the window itself, rather than one of its controls, cancels focus.
+    if (event.target === window) interacted();
+  }, options);
   document.addEventListener('visibilitychange', () => { if (document.hidden) interacted(); }, options);
   feedback.observer = new MutationObserver(() => {
     if (mediaAdviceTransferFeedback === feedback && !current()) clearMediaAdviceTransferStatus();
