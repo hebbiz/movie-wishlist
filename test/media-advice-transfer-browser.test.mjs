@@ -15,6 +15,13 @@ const row = (url = href, id = 'first') => ({ id: 'authored:' + id, filmId: film.
   provider: { key: 'appletvplus', sourceName: 'Apple TV+' }, provenance: { source: 'AUTHORED' },
   access: { state: 'reported', value: 'subscription' }, audio: { state: 'reported-positive' },
   subtitles: { state: 'reported-positive' }, conflicts: [], link: { href: url } });
+function contrastRatio(foreground, background) {
+  const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number)
+    .map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + .05) / (values[1] + .05);
+}
 const sdk = `
 window.authoredLogin=false; window.authoredDBWrites=[]; window.authoredRole='owner';
 window.supabase={createClient:()=>({auth:{
@@ -129,11 +136,14 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(await page.evaluate(() => document.activeElement.id), 'mediaAdviceEntry', 'ordinary Tab navigation reaches the advice entry');
         assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), true);
         // Chromium reports this 1.5px CSS outline as 1px at both tested DPRs.
-        assert.deepEqual(await page.locator('#mediaAdviceEntry').evaluate(button => {
+        const entryFocus = await page.locator('#mediaAdviceEntry').evaluate(button => {
           const style = getComputedStyle(button);
-          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle };
-        }), { width: '1px', offset: '2px', kind: 'solid' },
+          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle,
+            color: style.outlineColor, background: getComputedStyle(formPanel).backgroundColor };
+        });
+        assert.deepEqual({ width: entryFocus.width, offset: entryFocus.offset, kind: entryFocus.kind }, { width: '1px', offset: '2px', kind: 'solid' },
         'keyboard focus remains visible with the lighter form accent at the selected pixel density');
+        assert.ok(contrastRatio(entryFocus.color, entryFocus.background) >= 3, 'keyboard focus retains contrast against the card');
         await page.keyboard.press('Enter');
       } else if (options.inputMethod === 'neutral-input') {
         // A non-focusing activation leaves the input as the original invoker.
@@ -1090,7 +1100,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await t.test(`native input transfer focuses the form action and leaves a neutral catalogue entry / ${kind} / ${method} / ${motion}`, async t => {
         const width = method === 'touch' ? 420 : 1280;
         const { page, state } = await setup(t, width, { height: method === 'touch' ? 912 : 900, isMobile: method === 'touch',
-          // HiDPI emulation preserves the actual half-CSS-pixel outline. This
+          // HiDPI emulation supplements the default-density controls. This
           // remains a local browser test, not a physical-device verification.
           deviceScaleFactor: 2,
           inputMethod: method, reducedMotion: motion, add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
@@ -1112,10 +1122,14 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'real focus reaches the current Add/Save action');
         assert.equal(await page.locator('#submitButton').innerText(), kind === 'add' ? 'Додати' : 'Зберегти зміни');
-        assert.deepEqual(await page.locator('#submitButton').evaluate(button => {
+        const actionFocus = await page.locator('#submitButton').evaluate(button => {
           const style = getComputedStyle(button);
-          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle };
-        }), { width: '1px', offset: '2px', kind: 'solid' }, 'the final form action uses the same light, visible focus accent');
+          return { width: style.outlineWidth, offset: style.outlineOffset, kind: style.outlineStyle,
+            color: style.outlineColor, background: getComputedStyle(formPanel).backgroundColor };
+        });
+        assert.deepEqual({ width: actionFocus.width, offset: actionFocus.offset, kind: actionFocus.kind },
+          { width: '1px', offset: '2px', kind: 'solid' }, 'the final form action uses the same light, visible focus accent');
+        assert.ok(contrastRatio(actionFocus.color, actionFocus.background) >= 3, 'final action focus retains contrast against the card');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
         assert.deepEqual(await page.evaluate(() => authoredPostTransferInputs), [], 'automatic feedback never focuses an input or asks for a mobile keyboard');
         assert.equal(await page.evaluate(() => scrollY), settledY, 'final focus does not add another viewport movement');
@@ -1128,9 +1142,14 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const icon = await entry.evaluate(button => {
           const svg = button.querySelector('svg'), rect = svg?.getBoundingClientRect(), bounds = button.getBoundingClientRect(), style = getComputedStyle(button);
           const outline = svg?.querySelector('path')?.getBBox();
+          const field = document.getElementById('purchase_url').getBoundingClientRect();
+          const label = [...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+          const range = document.createRange(); if (label) range.selectNodeContents(label);
           return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
-            outline: style.outlineStyle,
+            outline: style.outlineStyle, textColor: style.color, borderColor: style.borderTopColor,
+            cardBackground: getComputedStyle(formPanel).backgroundColor,
             decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
+            layoutWidth: svg?.clientWidth, layoutHeight: svg?.clientHeight,
             viewWidth: svg?.viewBox.baseVal.width, viewHeight: svg?.viewBox.baseVal.height,
             cardWidth: outline?.width, cardHeight: outline?.height,
             drawingFits: !!svg && [...svg.querySelectorAll('path')].every(path => {
@@ -1138,18 +1157,38 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
               return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
             }),
             fits: !!rect && rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom,
-            tapHeight: bounds.height, overflow: button.scrollWidth > button.clientWidth + 1 };
+            tapHeight: bounds.height, fullWidth: Math.abs(bounds.width - field.width) <= .01 && Math.abs(bounds.left - field.left) <= .01,
+            labelLines: label ? range.getClientRects().length : 0, overflow: button.scrollWidth > button.clientWidth + 1 };
         });
         assert.deepEqual({ active: icon.active, visibleFocus: icon.visibleFocus, background: icon.background },
           { active: false, visibleFocus: false, background: 'rgba(0, 0, 0, 0)' }, 'the advice entry has no retained focus or selected-looking background');
         assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
-        assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.width, height: icon.height },
-          { decorative: 'true', focusable: 'false', width: 24, height: 22 });
+        assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.layoutWidth, height: icon.layoutHeight },
+          { decorative: 'true', focusable: 'false', width: 24, height: 22 }, 'the decorative icon keeps its layout slot');
+        assert.ok(Math.abs(icon.width - icon.layoutWidth * .88) <= .01 && Math.abs(icon.height - icon.layoutHeight * .88) <= .01,
+          'only the icon drawing shrinks uniformly by twelve percent');
         assert.deepEqual({ width: icon.viewWidth, height: icon.viewHeight }, { width: 26, height: 24 });
         assert.equal(icon.cardWidth, 20, 'the real catalogue outline is wider inside its viewport');
         assert.ok(icon.cardHeight < icon.cardWidth, 'the shortened tab keeps a compact, wider card silhouette');
         assert.equal(icon.drawingFits, true, 'card, shallow tab and star stay inside the SVG viewport');
-        assert.ok(icon.fits && icon.tapHeight >= 44 && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
+        assert.equal(icon.tapHeight, 44, 'the existing touch height is unchanged');
+        assert.ok(icon.fullWidth && icon.labelLines === 1, 'the full-width button and single-line label keep their geometry');
+        assert.ok(icon.fits && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
+        assert.ok(contrastRatio(icon.textColor, icon.cardBackground) >= 4.5, 'secondary-button text retains readable contrast');
+        assert.ok(contrastRatio(icon.borderColor, icon.cardBackground) >= 3, 'the muted boundary remains distinguishable from the card');
+        if (method === 'keyboard') {
+          assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), true);
+          await entry.hover();
+          const hover = await entry.evaluate(button => {
+            const style = getComputedStyle(button), channels = style.backgroundColor.match(/[\d.]+/g).map(Number);
+            return { color: style.color, background: channels.length === 4 && channels[3] === 0
+              ? getComputedStyle(formPanel).backgroundColor : style.backgroundColor, height: button.getBoundingClientRect().height };
+          });
+          assert.ok(contrastRatio(hover.color, hover.background) >= 4.5, 'a real fine-pointer hover preserves text contrast');
+          assert.equal(hover.height, 44, 'hover does not resize the touch target');
+          assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'hover does not move the final focus');
+          await page.mouse.move(0, 0);
+        }
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         if (method === 'keyboard') {
           await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'cancelEditButton');
