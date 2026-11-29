@@ -1,12 +1,18 @@
 # Git workflow
 
-This document records the release workflow used for the Movie Wishlist v1.3.1
-baseline and the expected safeguards for subsequent work.
+Current owner-approved workflow, effective **2026-11-28**, for subsequent
+milestones. Dated baseline, release and operation records retain the procedures
+used at that time; they do not override this current workflow.
 
 ## Long-lived branches
 
-- `main` is the release branch used by the production publication path.
-- `develop` is the integration branch used before promotion to `main`.
+- `main` is the production/release branch.
+- `develop` is the sole working and integration branch for subsequent milestones.
+
+Develop, validate, commit and push directly on `develop`. Do not create feature,
+task or milestone branches by default. A separate task branch may be created
+only after a new, explicit owner instruction for that task. Release-preparation
+documentation and version changes also belong on `develop`.
 
 The repository does not define Netlify branch-deploy settings. Confirm any
 automatic deploy or preview mapping in Netlify instead of inferring it from
@@ -16,49 +22,77 @@ Do not force-push either branch, rewrite shared history, or move release tags.
 
 ## Starting work
 
-1. Fetch remote refs and inspect the working tree.
-2. Resolve unexpected local changes or branch divergence before editing.
-3. Create a short-lived task branch from the explicitly selected baseline.
-4. Keep each commit limited to one reviewable concern.
+1. Read the repository's [Codex instructions](../AGENTS.md) and any applicable
+   directory instructions. Verify that `origin` is `hebbiz/movie-wishlist`.
+2. Fetch current remote refs and inspect local changes before switching or
+   updating the checkout. Do not assume local `develop` is current.
+3. Use the existing `develop` branch and update it only by fast-forward. If it
+   is checked out elsewhere, use that checkout rather than forcing a switch.
+4. Preserve unrelated staged, tracked, untracked and ignored files. Stage only
+   intended changes. Do not automatically stash, reset or clean another task's
+   work; stop and explain if it overlaps or otherwise blocks safe progress.
+5. Inspect divergence instead of discarding local commits or rewriting history.
 
-For release-baseline work, the task branch starts from the current
-`origin/main`, because the production source is the object being recorded. For
-ordinary product work, confirm the intended base before branching rather than
-assuming that local `main` or `develop` is current.
-
-Example release-preparation start:
+After confirming that switching and updating will preserve local work:
 
 ```text
-git fetch --prune origin
+git remote -v
+git fetch --no-tags origin
 git status --short --branch
-git switch -c codex/<topic> origin/main
+git switch develop
+git merge --ff-only origin/develop
 ```
 
 ## Review path
 
-1. Verify the task branch against its base.
-2. Push the task branch without force.
-3. Open a PR into `develop` with scope, validation evidence, operational steps
-   and explicit non-goals.
-4. Stop in review-ready state until the PR is approved.
+1. Implement a focused change on `develop` and run checks appropriate to its
+   scope; see the [build and test commands](../README.md#build-and-test-commands).
+   A documented command does not authorize SQL execution, real-source requests
+   or other separately controlled operations.
+2. Review the working and staged diffs, including `git diff --check`. Keep each
+   commit limited to one reviewable concern and exclude unrelated local work.
+3. Commit and push directly to `develop`, without force. An ordinary task does
+   not require a PR into `develop`.
+4. Verify the corresponding Netlify **develop branch deploy for the pushed
+   commit**, not an older successful deploy. Each push may trigger it. Check
+   build status and relevant resources/behavior according to the change; state
+   any unavailable checks and distinguish fixtures from live verification.
+5. Report the commit, scope, checks, deploy result and remaining limitations.
 
-The release-preparation PR must not merge itself, create a tag or publish a
-GitHub Release.
+```text
+git diff --check
+git diff --cached
+git commit -m "Describe the focused change"
+git push origin develop
+```
+
+Stage the intended paths explicitly before committing. If a normal push is
+rejected because `develop` moved, fetch and inspect the new commits; do not
+force-push, reset or rebase shared history. A successful branch build is not
+proof of production readiness, source access or database isolation.
 
 ## Release completion
 
-After review and validation:
+Promotion to production is a separate release operation:
 
-1. Merge the release preparation into `develop`.
-2. Validate the `develop` candidate through the configured preview/deployment
-   path, if available, and verify any separately required Supabase operations.
-3. Merge `develop` into `main` without rewriting history.
-4. Confirm the production deploy.
-5. Create the annotated tag for the approved version on the final release
-   commit.
-6. Publish the prepared GitHub Release notes.
-7. Synchronize `develop` with the final `main` history and verify identical
-   trees.
+1. Prepare the version, release notes and candidate on `develop`. Inspect the
+   complete diff against current `origin/main`, not just the last task.
+2. Open a release PR **`develop` → `main`**. Validate the candidate through the
+   configured develop/Preview deployment path and the required release checks;
+   verify separately authorized Supabase operations against their actual target.
+3. Obtain separate owner approval **before merging into `main` or causing a
+   production deploy**. This includes the automatic production deploy that a
+   Git-integrated merge may trigger. A push to `develop` or opening the release
+   PR is not that approval.
+4. After approval, merge without rewriting history and confirm that the ready,
+   published production deploy matches the final `main` commit.
+5. Only when authorized, create the annotated version tag on that verified
+   release commit and publish the prepared GitHub Release. Never move an
+   existing release tag or assume a publication date.
+6. Fetch again and synchronize `develop` with final `main` by fast-forward only
+   if `develop` has no commits absent from `main`. Verify the final refs/trees.
+   If new development makes fast-forward impossible, stop for an owner decision;
+   do not reset, rebase or force-push either shared branch.
 
 The final release commit and tag are recorded only after these operations; they
 must not be guessed in the release candidate.
@@ -66,15 +100,32 @@ must not be guessed in the release candidate.
 ## Database and infrastructure changes
 
 - A migration file in Git is not proof that SQL was applied.
+- Separate Netlify frontend deploys or environment contexts do **not** imply
+  separate Supabase databases. Production, develop and Preview frontends may
+  point at the same project.
+- Before SQL, migrations, Edge Function deployment, data, permission or secret
+  changes, or production-configuration changes, verify the actual project,
+  environment and operation scope and obtain the corresponding authorization.
+  A normal development task or frontend push does not authorize these actions.
 - Record Supabase migration/Edge Function deployment separately from frontend
   deployment.
 - Never place service-role keys, VAPID private keys, Vault values or other
   secrets in commits, PR descriptions or release notes.
-- Production SQL execution, Edge Function deployment and changes to `main`
-  require explicit release authorization.
+
+## Historical records
+
+Earlier releases used task branches and preparation PRs into `develop`. Preserve
+those dated facts, pinned Git SHA/path references and release archives, including
+the [v1.3.1 baseline](baselines/v1.3.1.md). They are evidence of earlier work,
+not instructions to recreate task branches for a new milestone. References to
+future separate cleanup work now mean a separately scoped change on `develop`
+unless the owner explicitly instructs otherwise; existing waiting periods,
+dependency checks and approval boundaries still apply.
 
 ## Rollback
 
 Prefer a normal revert commit for a released Git change. Do not use force push
-or history rewriting as rollback. Database rollback must be designed against
+or history rewriting as rollback. Prepare and validate the revert on `develop`;
+production promotion still follows the separately approved release path.
+Database rollback must be designed against
 the actual environment state and must not be inferred from repository files.

@@ -86,7 +86,9 @@ test('recovered page never promotes missing or unsafe Apple link to usable langu
     assert.equal(appleRow.link.kind, apple === null ? 'missing' : 'unsafe'); assert.equal(appleRow.link.transferable, false);
     assert.equal(info.kinobaza.applied, false); assert.equal(info.comparison.audio.symbol, '?');
     assert.deepEqual(linkChoicesFor(info), []);
-    assert.equal(makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://example.com/manual' }), null);
+    const preview = makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://example.com/manual' });
+    assert.equal(preview.chosenURL, null); assert.equal(preview.preservedURL, true);
+    assert.equal(preview.after.purchase_url, 'https://example.com/manual', 'no source URL is substituted or cleared');
     assert.ok(groups.filter(group => group.group.key !== 'apple').every(group => group.kinobaza.applied && group.comparison.audio.symbol === '+'));
     assert.doesNotMatch(JSON.stringify(result), /javascript:alert/);
   }
@@ -150,7 +152,9 @@ test('audio format cannot make a missing, unsafe or different-service link usabl
     assert.equal(info.kinobaza.applied, false); assert.equal(info.comparison.audio.symbol, '?');
     assert.equal(info.comparison.subtitles.symbol, '?');
     assert.deepEqual(linkChoicesFor(info), []);
-    assert.equal(makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://example.com/manual' }), null);
+    const preview = makePreview(info.transferRow, { recommended_medium: 'DVD', purchase_url: 'https://example.com/manual' });
+    assert.equal(preview.chosenURL, null); assert.equal(preview.preservedURL, true);
+    assert.equal(preview.after.purchase_url, 'https://example.com/manual', 'unsafe or different-service URLs never replace the form URL');
     assert.ok(groups.filter(other => other.group.key !== 'megogo').every(other => other.kinobaza.applied && other.comparison.audio.symbol === '+'));
     assert.doesNotMatch(JSON.stringify(result), /javascript:alert/);
   }

@@ -285,8 +285,209 @@ function newMediaAdviceFormSession() {
 }
 let mediaAdviceFormSession = newMediaAdviceFormSession();
 let mediaAdviceEstablished = null;
+let mediaAdviceTransferFeedback = null;
+
+function stopMediaAdviceTransferEffects() {
+  const feedback = mediaAdviceTransferFeedback;
+  mediaAdviceTransferFeedback = null;
+  if (feedback) {
+    clearTimeout(feedback.timer);
+    clearTimeout(feedback.hintTimer);
+    if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
+    feedback.events.abort(); feedback.observer.disconnect();
+    for (const field of feedback.fields) field.classList.remove('media-advice-transferred-field');
+  }
+  document.getElementById('mediaAdviceTransferStatus').classList.remove('is-pending', 'is-revealing');
+}
+
+function clearMediaAdviceTransferStatus() {
+  stopMediaAdviceTransferEffects();
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  status.textContent = ''; status.classList.remove('is-success');
+  document.getElementById('mediaAdviceTransferAnnouncement').textContent = '';
+}
+
+function mediaAdviceTransferRevealDelta(fields) {
+  const viewport = window.visualViewport;
+  const mobile = window.matchMedia('(max-width: 480px)').matches;
+  const viewportTop = viewport?.offsetTop ?? 0, viewportHeight = viewport?.height ?? window.innerHeight;
+  const panel = formPanel.getBoundingClientRect();
+  if (mobile && panel.height <= viewportHeight + 0.5) {
+    // A fitting card includes its heading, Save, reminder and return button.
+    // Align the whole card rather than centering only its changed fields.
+    const root = document.scrollingElement ?? document.documentElement;
+    const target = Math.min(Math.max(0, window.scrollY + panel.top - viewportTop), Math.max(0, root.scrollHeight - root.clientHeight));
+    return target - window.scrollY;
+  }
+  const rects = (fields.length ? fields : [submitButton]).map(field => field.getBoundingClientRect());
+  const visibleTop = (viewport?.offsetTop ?? 0) + 12;
+  const visibleBottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) - 12;
+  let top = Math.min(...rects.map(rect => rect.top)), bottom = Math.max(...rects.map(rect => rect.bottom));
+  // The invisible visual hint already occupies its final wrapped height.
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  const futureBottom = Math.max(bottom, status.getBoundingClientRect().bottom,
+    mobile && cancelEditButton.getClientRects().length ? cancelEditButton.getBoundingClientRect().bottom : bottom);
+  // Prefer one reveal for fields + Save + hint. A short viewport first shows
+  // the changed fields, rather than spending their whole accent offscreen.
+  if (futureBottom - top <= visibleBottom - visibleTop) bottom = futureBottom;
+  return top < visibleTop ? top - visibleTop : bottom > visibleBottom ? bottom - visibleBottom : 0;
+}
+
+function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedURL }) {
+  clearMediaAdviceTransferStatus();
+  const status = document.getElementById('mediaAdviceTransferStatus');
+  const label = submitButton.textContent.trim();
+  const save = /^(Додати|Зберегти(?: зміни)?)$/.test(label)
+    ? `Натисніть «${label}», щоб зберегти картку.` : 'Збережіть картку звичайною кнопкою форми.';
+  let message = changed ? `Пораду перенесено. ${save}`
+    : 'Обрані значення вже є у формі. Поля не змінено.';
+  if (preservedURL) message += ' Попереднє посилання залишено: придатного нового посилання немає.';
+  // Non-wishlist cards normally hide the recommended-medium editor. Reveal
+  // the actual transferred fields without changing status or owned medium.
+  recommendedMediumGroup.style.display = 'block';
+  document.getElementById('purchaseGroup').style.display = 'block';
+  const fields = [...new Set(changedFields)].filter(id => ['recommended_medium', 'purchase_url'].includes(id))
+    .map(id => document.getElementById(id));
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  // Reserve the real message height while the dialog closes, before the form
+  // paints. Opacity changes later cannot expand its lower boundary.
+  status.classList.toggle('is-success', changed);
+  status.classList.toggle('is-pending', fields.length > 0 && !reducedMotion.matches);
+  status.textContent = message;
+  const contextKey = JSON.stringify(mediaAdviceContext()), returnFocus = document.activeElement;
+  const feedback = { fields, events: new AbortController(), observer: null, timer: null, hintTimer: null,
+    frame: null, scrolling: false, interacted: false, announced: false, focused: false };
+  mediaAdviceTransferFeedback = feedback;
+  const current = () => mediaAdviceTransferFeedback === feedback && contextKey === JSON.stringify(mediaAdviceContext()) &&
+    !!mediaAdviceContext() && movieForm.getClientRects().length > 0 && !mediaAdviceController?.dialog.open;
+  const interacted = () => { feedback.interacted = true; };
+  const options = { capture: true, passive: true, signal: feedback.events.signal };
+  for (const event of ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart']) document.addEventListener(event, interacted, options);
+  document.addEventListener('focusin', event => {
+    // A dialog can finish restoring its existing return anchor after close().
+    // Only a move to a different control gives up our pending reveal/focus.
+    if (event.target !== returnFocus || document.activeElement !== returnFocus) interacted();
+  }, options);
+  window.addEventListener('blur', event => {
+    // Capture also sees descendant blur events during native focus restoration.
+    // Losing the window itself, rather than one of its controls, cancels focus.
+    if (event.target === window) interacted();
+  }, options);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interacted(); }, options);
+  feedback.observer = new MutationObserver(() => {
+    if (mediaAdviceTransferFeedback === feedback && !current()) clearMediaAdviceTransferStatus();
+  });
+  feedback.observer.observe(formPanel, { attributes: true, attributeFilter: ['style', 'hidden'] });
+  const revealHint = animated => {
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    status.classList.remove('is-pending');
+    status.classList.toggle('is-revealing', animated && !reducedMotion.matches);
+  };
+  const announce = () => {
+    if (mediaAdviceTransferFeedback !== feedback || feedback.announced || !current()) return;
+    // Keep the visual fade silent to AT and announce once after the final
+    // focus attempt, so it cannot interrupt an earlier live announcement.
+    feedback.announced = true;
+    document.getElementById('mediaAdviceTransferAnnouncement').textContent = message;
+  };
+  const focusSave = () => {
+    if (mediaAdviceTransferFeedback !== feedback || feedback.focused || !current()) return;
+    feedback.focused = true; feedback.events.abort();
+    // Native dialog/focus cleanup can leave BODY active without a new user
+    // action. It is neutral; a different control or any interaction still wins.
+    const active = document.activeElement;
+    if (feedback.interacted || (active !== returnFocus && active !== document.body) || submitButton.disabled || !canApplyMediaAdvice()) return;
+    submitButton.focus({ preventScroll: true });
+    // Reveal only what is outside the viewport, once, without smooth motion
+    // or focusing an input (which would open the mobile keyboard).
+    const viewport = window.visualViewport, top = viewport?.offsetTop ?? 0;
+    if (submitButton.getBoundingClientRect().top < top) submitButton.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    else if (status.getBoundingClientRect().bottom > top + (viewport?.height ?? window.innerHeight)) status.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  };
+  const finish = () => {
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    revealHint(false); focusSave(); announce();
+    if (mediaAdviceTransferFeedback === feedback) stopMediaAdviceTransferEffects();
+  };
+  const beginAccent = () => {
+    feedback.frame = null;
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    clearTimeout(feedback.timer); clearTimeout(feedback.hintTimer);
+    // Restart repeated transfers together, including fields just revealed.
+    for (const field of fields) field.classList.remove('media-advice-transferred-field');
+    void movieForm.offsetWidth;
+    for (const field of fields) field.classList.add('media-advice-transferred-field');
+    if (reducedMotion.matches) {
+      revealHint(false); focusSave(); announce();
+      if (mediaAdviceTransferFeedback === feedback) feedback.timer = setTimeout(finish, 700);
+    } else {
+      feedback.hintTimer = setTimeout(() => revealHint(true), 1200);
+      feedback.timer = setTimeout(finish, 2400);
+    }
+  };
+  reducedMotion.addEventListener('change', event => {
+    if (!event.matches) return;
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
+    if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
+    feedback.scrolling = false;
+    if (!feedback.interacted) {
+      const delta = mediaAdviceTransferRevealDelta(fields);
+      if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+    }
+    if (fields.length) beginAccent(); else finish();
+  }, { signal: feedback.events.signal });
+  const delta = fields.length || window.matchMedia('(max-width: 480px)').matches ? mediaAdviceTransferRevealDelta(fields) : 0;
+  if (fields.length || delta) {
+    const revealed = fields.length ? beginAccent : finish;
+    const painted = () => {
+      feedback.scrolling = false;
+      feedback.frame = requestAnimationFrame(() => {
+        if (mediaAdviceTransferFeedback !== feedback) return;
+        if (!current()) return clearMediaAdviceTransferStatus();
+        feedback.frame = requestAnimationFrame(revealed);
+      });
+    };
+    if (reducedMotion.matches) {
+      if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+      revealed();
+    } else if (delta) {
+      // A calm rest-to-rest reveal hands off to the field's gradual accent.
+      // Own every frame so closing/resetting or user interaction can stop it.
+      const initialY = window.scrollY; let started;
+      feedback.scrolling = true;
+      const reveal = time => {
+        feedback.frame = null;
+        if (mediaAdviceTransferFeedback !== feedback) return;
+        if (!current()) return clearMediaAdviceTransferStatus();
+        if (feedback.interacted) return painted();
+        started ??= time;
+        const progress = Math.min((time - started) / 600, 1);
+        const eased = progress ** 3 * (progress * (progress * 6 - 15) + 10);
+        window.scrollTo({ top: initialY + delta * eased, behavior: 'instant' });
+        if (progress < 1) feedback.frame = requestAnimationFrame(reveal);
+        else painted();
+      };
+      feedback.frame = requestAnimationFrame(reveal);
+    } else painted();
+  }
+  if (!fields.length && !delta) {
+    finish();
+  }
+}
+
+for (const id of ['recommended_medium', 'purchase_url']) for (const event of ['input', 'change']) {
+  document.getElementById(id).addEventListener(event, clearMediaAdviceTransferStatus);
+}
+document.getElementById('mediaAdviceEntry').addEventListener('click', clearMediaAdviceTransferStatus);
+movieForm.addEventListener('reset', clearMediaAdviceTransferStatus);
+movieForm.addEventListener('submit', clearMediaAdviceTransferStatus);
 
 function invalidateMediaAdvice() {
+  clearMediaAdviceTransferStatus();
   mediaAdviceFormSession = newMediaAdviceFormSession();
   mediaAdviceEstablished = null;
   mediaAdviceController?.invalidate();
@@ -435,11 +636,12 @@ import("./src/media-advice/media-advice.mjs").then(({ createMediaAdvice }) => {
     document, entry: document.getElementById("mediaAdviceEntry"), context: mediaAdviceContext,
     readForm: () => ({ recommended_medium: document.getElementById("recommended_medium").value, purchase_url: document.getElementById("purchase_url").value }),
     writeForm: fields => { for (const [key, value] of Object.entries(fields)) document.getElementById(key).value = value; },
+    onTransfer: showMediaAdviceTransferStatus,
     capability: c => mediaAdviceAccessPreparation?.peek(c) === true,
     cachedAvailability: true,
     preparedEntry: c => mediaAdviceAccessPreparation?.peek(c) === true,
     canApply: canApplyMediaAdvice,
-    validateApply: c => canApplyMediaAdvice() ? mediaAdviceRequest('apply-capability', c) : false,
+    validateApply: (c, { signal } = {}) => canApplyMediaAdvice() ? mediaAdviceRequest('apply-capability', c, signal) : false,
     validateDiagnostics: (c, { signal }) => mediaAdviceRequest('diagnostic-capability', c, signal),
     discover: async (c, { signal }) => (await mediaAdviceRequest("discover", c, signal)).result,
     renewContext: () => {

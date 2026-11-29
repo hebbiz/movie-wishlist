@@ -139,7 +139,8 @@ test('qualified source negatives and compact actions: authored Shining/family/Ap
       await page.getByText('Повні адреси', { exact: true }).click();
       const preview = await page.locator('.media-advice-preview').innerText();
       assert.ok(preview.includes(href), 'preview preserves the exact source URL, including case/escaping/fragment');
-      if (provider === 'apple') assert.ok(preview.includes(`Тип доступу: ${access}`), 'removing action noise does not remove access conditions from preview');
+      assert.doesNotMatch(preview, /Тип доступу:|Джерело:|Українське аудіо:|Українські субтитри:/,
+        'source/track assertions stay on the selected offer; confirmation transfers only form fields');
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       await page.getByRole('button', { name: 'Перенести в картку', exact: true }).click();
       await page.waitForFunction(() => !mediaAdviceController.dialog.open);

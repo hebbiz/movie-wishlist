@@ -112,6 +112,12 @@ Thirty days is a minimum review gate, **not proof that old tabs are gone** or
 that cached modules have expired. Retain the forwarders if the assessed risk is
 not acceptable. This plan introduces no automatic expiry or runtime change.
 
+**Current workflow clarification — 2026-11-28:** the dated plan above retains
+the review procedure proposed at that time. Future retirement is a separately
+scoped change directly on `develop` under the [current Git workflow](git-workflow.md),
+with a task branch only if the owner explicitly requests one. The minimum wait,
+dependency review and old-tab risk assessment remain required.
+
 ## Browser source layout — 2026-11-11
 
 This layout-only follow-up starts from develop `15e29db`. It moves the six

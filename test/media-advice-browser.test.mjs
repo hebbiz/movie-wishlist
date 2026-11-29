@@ -370,7 +370,7 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
     assert.equal(await page.locator('.media-advice-dialog').evaluate(e=>e.scrollWidth<=e.clientWidth),true);
     if(width===420&&process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-dialog').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/preview-full-addresses-420.png`,animations:'disabled'});
     if(width===375&&process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-dialog').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/expanded-long-preview-375.png`,animations:'disabled'});
-    await page.getByRole('button', { name: 'Скасувати вибір' }).click();
+    await page.getByRole('button', { name: 'Назад до порад' }).click();
     assert.equal(await page.getByRole('button', { name: 'Обрати', exact: true }).evaluate(e => document.activeElement === e), true);
     await page.getByRole('button', { name: 'Обрати', exact: true }).click();
     await page.getByRole('button', { name: 'Перенести в картку' }).click();
@@ -382,24 +382,18 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
     if(width===420) {
       await page.locator('#mediaAdviceEntry').click();
       await page.getByRole('button',{name:'Обрати',exact:true}).click();
-      assert.match(await preview.innerText(),/Посилання вже додано/);
-      assert.doesNotMatch(await preview.innerText(),/https?:/);
-      assert.equal(await preview.locator('details').evaluate(e=>e.open),false);
-      if(process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-dialog').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/preview-same-420.png`,animations:'disabled'});
-      await preview.getByText('Повні адреси',{exact:true}).click();
-      assert.ok((await preview.locator('details').innerText()).includes(trackingURL));
-      await page.getByRole('button',{name:'Скасувати вибір',exact:true}).click();
-      await page.getByRole('button',{name:'← До картки',exact:true}).click();
+      await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
+      assert.equal(await preview.count(),0,'identical values do not require replacement confirmation');
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/вже є у формі.*не змінено/);
+      assert.equal(await page.locator('#purchase_url').inputValue(),trackingURL);
       await page.locator('#purchase_url').fill('');
       await page.locator('#mediaAdviceEntry').click();
       await page.getByRole('button',{name:'Обрати',exact:true}).click();
-      assert.match(await preview.innerText(),/Посилання буде додано\./);
-      assert.doesNotMatch(await preview.innerText(),/https?:/);
-      if(process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-dialog').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/preview-added-420.png`,animations:'disabled'});
-      await preview.getByText('Повні адреси',{exact:true}).click();
-      assert.ok((await preview.locator('details').innerText()).includes(trackingURL));
-      await page.getByRole('button',{name:'Скасувати вибір',exact:true}).click();
-      await page.getByRole('button',{name:'← До картки',exact:true}).click();
+      await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
+      assert.equal(await preview.count(),0,'adding a URL to an empty field uses the guarded direct path');
+      assert.equal(await page.locator('#purchase_url').inputValue(),trackingURL);
+      await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+      assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Пораду перенесено.*Натисніть «Зберегти зміни»/);
       assert.equal(calls.filter(c=>c.action==='discover').length,1);
       assert.equal(await page.evaluate(()=>authoredDBWrites.length),0);
     }
@@ -437,29 +431,34 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
     await page.evaluate(() => resetFormMode()); resolveDiscover(); resolveDiscover = null;
     await page.waitForTimeout(50);
     assert.equal(await page.locator('.media-advice-row').count(), 0);
-    // Missing link needs an explicit clear, and manual edits invalidate a preview.
+    // Missing link preserves the previous address; clearing requires explicit opt-in.
     authored.rows[0].link.href = null;
     await page.evaluate(() => startEditMovie('list')); await page.locator('#mediaAdviceEntry').click();
     await page.getByRole('button', { name: 'Обрати', exact: true }).click();
-    assert.match(await preview.innerText(),/Посилання буде очищено лише після підтвердження\./);
-    assert.equal(await preview.locator('input[type=checkbox]').isChecked(),false);
+    assert.equal(await preview.locator('[data-transfer-field="recommended_medium"]').count(),1);
+    assert.equal(await preview.locator('[data-transfer-field="purchase_url"]').count(),0);
     assert.doesNotMatch(await preview.innerText(),/https?:/);
     if(width===420&&process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-dialog').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/preview-missing-420.png`,animations:'disabled'});
-    await preview.getByText('Повні адреси',{exact:true}).click();
-    assert.ok((await preview.locator('details').innerText()).includes('https://old.example'));
     await page.getByRole('button', { name: 'Перенести в картку' }).click();
-    await page.waitForFunction(() => document.querySelector('.media-advice-dialog').textContent.includes('очищення не підтверджено'));
-    assert.match(await page.locator('.media-advice-dialog').innerText(), /очищення не підтверджено/);
+    await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
+    assert.equal(await page.locator('#purchase_url').inputValue(),'https://old.example');
+    await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+    assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Попереднє посилання залишено:/);
+    await page.locator('#mediaAdviceEntry').click();
+    await page.locator('.media-advice-actions input[type=checkbox]').check();
     await page.getByRole('button', { name: 'Обрати', exact: true }).click();
-    await page.locator('.media-advice-preview input').check();
+    assert.equal(await preview.locator('[data-transfer-field="purchase_url"]').count(),1);
+    assert.match(await preview.innerText(),/очищено/);
     await page.evaluate(() => document.getElementById('purchase_url').value = 'https://new-manual.example/');
     await page.getByRole('button', { name: 'Перенести в картку' }).click();
     await page.waitForFunction(() => !document.querySelector('.media-advice-preview') && document.querySelector('.media-advice-notice').textContent.includes('Поля змінилися'));
     assert.match(await page.locator('.media-advice-dialog').innerText(), /Поля змінилися/);
-    await page.getByRole('button', { name: 'Обрати', exact: true }).click(); await page.locator('.media-advice-preview input').check();
+    await page.locator('.media-advice-actions input[type=checkbox]').check();
+    await page.getByRole('button', { name: 'Обрати', exact: true }).click();
     await page.getByRole('button', { name: 'Перенести в картку' }).click(); await page.waitForFunction(() => !document.querySelector('.media-advice-dialog').open);
     assert.equal(await page.locator('#purchase_url').inputValue(), '');
     // Revoked feature access suppresses transfer, while normal form fields stay editable.
+    await page.locator('#recommended_medium').selectOption('DVD');
     await page.locator('#mediaAdviceEntry').click(); await page.getByRole('button', { name: 'Обрати', exact: true }).click();
     allowed = false; await page.getByRole('button', { name: 'Перенести в картку' }).click(); await page.waitForFunction(() => !document.querySelector('.media-advice-preview'));
     assert.equal(await page.locator('#mediaAdviceEntry').isHidden(), false, 'denied editing cannot revoke global read-only availability');
@@ -826,7 +825,7 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
       await page.getByRole('button',{name:'Обрати',exact:true}).click();
       await page.locator('.media-advice-preview').waitFor();
       assert.equal(await page.evaluate(()=>authoredDBWrites.length),beforeFallbackWrites,'fallback selection and preview stay local');
-      await page.getByRole('button',{name:'Скасувати вибір',exact:true}).click();
+      await page.getByRole('button',{name:'Назад до порад',exact:true}).click();
       if(process.env.M4_SCREENSHOT_DIR) await page.locator('.media-advice-comparison').screenshot({path:`${process.env.M4_SCREENSHOT_DIR}/service-axes-fallback-${width}.png`,animations:'disabled'});
       await page.getByRole('button',{name:'← До картки',exact:true}).click();await page.locator('#mediaAdviceEntry').click();
       assert.equal(await page.locator('.media-advice-service-select[data-icon-state="failed"]').count(),3);
@@ -1054,8 +1053,11 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
         assert.match(await page.getByLabel('Короткий звіт для копіювання').inputValue(),new RegExp(title));
         await page.getByRole('button',{name:'← До порад',exact:true}).click();
         await page.getByRole('button',{name:'Обрати',exact:true}).click();
-        await page.getByRole('button',{name:'Перенести в картку',exact:true}).click();
         await page.waitForFunction(()=>!mediaAdviceController.dialog.open);
+        assert.equal(await page.locator('.media-advice-preview').count(),0,'new-card empty fields transfer without replacement confirmation');
+        await page.waitForFunction(()=>document.activeElement===document.getElementById('submitButton'));
+        assert.match(await page.locator('#mediaAdviceTransferStatus').innerText(),/Пораду перенесено.*Натисніть «Додати»/);
+        assert.equal(await page.locator('#mediaAdviceTransferStatus').evaluate(element=>element.previousElementSibling.id),'submitButton');
         assert.equal(await page.locator('#recommended_medium').inputValue(),'Apple TV / iTunes');
         assert.equal(await page.locator('#purchase_url').inputValue(),'https://itunes.apple.com/ua/movie/id123');
         assert.equal(await page.locator('#title').inputValue(),title);assert.equal(await page.locator('#year').inputValue(),String(year));
@@ -1171,7 +1173,7 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
       assert.ok((await page.locator('.media-advice-preview details').innerText()).includes(recoveredNetflixHref));
       assert.doesNotMatch(await page.locator('.media-advice-preview').innerText(), /\/online\/netflix/);
       assert.equal(await page.locator('#purchase_url').inputValue(), 'https://old.example', 'preview does not transfer or save');
-      await page.getByRole('button', { name: 'Скасувати вибір', exact: true }).click();
+      await page.getByRole('button', { name: 'Назад до порад', exact: true }).click();
       await page.getByRole('button', { name: '← До картки', exact: true }).click();
       await page.locator('#mediaAdviceEntry').click();
       assert.deepEqual(await netflixRow.locator('.media-advice-symbol').allTextContents(), ['◐', '+', '+']);

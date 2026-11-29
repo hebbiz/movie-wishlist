@@ -136,8 +136,8 @@ test('same-product service availability is independent of navigation choice; ori
       await page.getByText('Повні адреси', { exact: true }).click();
       const preview = await page.locator('.media-advice-preview').innerText();
       assert.ok(preview.includes(href), 'preview retains case, escaping and fragment of the exact source URL');
-      if (key === 'apple') assert.ok(preview.includes(`Тип доступу: ${access}`), 'preview retains the selected original access condition');
-      if (expectedTracks[0] === '?') assert.match(preview, /Українське аудіо: невідомо/);
+      assert.doesNotMatch(preview, /Тип доступу:|Джерело:|Українське аудіо:|Українські субтитри:/,
+        'confirmation describes transferred form fields, not offer properties');
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       await page.getByRole('button', { name: 'Перенести в картку', exact: true }).click();
       await page.waitForFunction(() => !mediaAdviceController.dialog.open);

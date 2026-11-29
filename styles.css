@@ -4110,13 +4110,29 @@ body.invite-page.app-ready .container {
   }
 }
 /* Media advice owns a separate dialog; never shares social chat containers. */
-.media-advice-entry { color: #c6ae75; background: transparent; border: 1px solid #766440; border-radius: 8px; min-height: 44px; padding: 8px 12px; font: inherit; }
+.media-advice-entry { color: #c6ae75; background: transparent; border: 1px solid #6b665d; border-radius: 8px; min-height: 44px; padding: 8px 12px; font: inherit; }
+/* Reduce the drawing without moving its layout slot or changing the tap area. */
+.media-advice-entry-icon { display: inline-block; width: 24px; height: 22px; margin-right: 6px; vertical-align: -5px; transform: scale(.88); }
 .media-advice-entry[hidden] { display: none; }
 .media-advice-entry[hidden][data-reserve-space="true"] { display: block; visibility: hidden; pointer-events: none; }
-.media-advice-entry:focus-visible, .media-advice-dialog :focus-visible { outline: 3px solid #d8bf7e; outline-offset: 3px; }
+.media-advice-entry:focus-visible { outline: 1.5px solid #d8bf7e; outline-offset: 2px; }
+.media-advice-dialog :focus-visible { outline: 3px solid #d8bf7e; outline-offset: 3px; }
+@media (hover: hover) {
+  .media-advice-entry:hover { background: transparent; border-color: #817255; }
+}
+@media (hover: none) {
+  /* A latched touch hover must not imitate a selected entry after transfer. */
+  .media-advice-entry:hover { background: transparent; }
+}
 .media-advice-dialog { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: 90dvh; overflow: auto; color: #f4f4f4; background: #181818; border: 1px solid #766440; border-radius: 16px; padding: 0 20px 20px; overscroll-behavior: contain; }
 .media-advice-dialog::backdrop { background: #0009; }
+.media-advice-dialog[data-media-advice-closing] { animation: mediaAdviceClose 180ms ease-out forwards; }
+.media-advice-dialog[data-media-advice-closing]::backdrop { animation: mediaAdviceClose 180ms ease-out forwards; }
+@keyframes mediaAdviceClose { from { opacity: 1; } to { opacity: 0; } }
 .media-advice-dialog button { width: auto; min-height: 44px; padding: 10px 14px; margin: 4px 0; font: inherit; border-radius: 10px; }
+.media-advice-dialog button[data-apply-pending][aria-busy="true"] { position: relative; color: transparent; }
+.media-advice-dialog button[data-apply-pending]::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid #766440; border-top-color: #d8bf7e; border-radius: 50%; animation: mediaAdviceApplySpin 900ms linear infinite; }
+@keyframes mediaAdviceApplySpin { to { transform: rotate(360deg); } }
 .media-advice-dialog p, .media-advice-dialog pre { overflow-wrap: anywhere; white-space: pre-wrap; }
 .media-advice-dialog label { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
 .media-advice-dialog input[type="checkbox"] { width: 22px; height: 22px; flex: 0 0 22px; }
@@ -4186,6 +4202,25 @@ body.invite-page.app-ready .container {
 .media-advice-diagnostics > button { margin-right: 8px; }
 .media-advice-preview { padding-top: 12px; }
 .media-advice-preview button { margin-right: 8px; }
+.media-advice-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.media-advice-preview-actions button { margin: 0; }
+.media-advice-dialog .media-advice-preview-primary { color: #161616; background: #d6b25e; border: 1px solid #d6b25e; }
+.media-advice-preview-actions button:not(.media-advice-preview-primary) { color: #f4f4f4; background: #2c2c2c; border: 1px solid #6a6a6a; }
+.media-advice-clear-warning { color: #e1c680; font-size: 13px; }
+.media-advice-transfer-status { margin: 0 0 12px; color: #b9b9b9; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.media-advice-transfer-status:empty { margin: 0; }
+.media-advice-transfer-status.is-success { color: #bce0bb; }
+.media-advice-transfer-status.is-pending { opacity: 0; }
+.media-advice-transfer-status.is-revealing { animation: mediaAdviceTransferHint 800ms ease-in-out; }
+#submitButton:focus { outline: 1.5px solid #d8bf7e; outline-offset: 2px; }
+.media-advice-transferred-field { animation: mediaAdviceTransferField 2400ms ease-in-out; }
+@keyframes mediaAdviceTransferField {
+  20%, 35% { border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
+}
+@keyframes mediaAdviceTransferHint {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @media (min-width: 481px) {
   .media-advice-dialog .media-advice-service-select { display: grid; grid-template-columns: 46px minmax(0, 1fr); width: 100%; text-align: left; }
   .media-advice-icon-slot { grid-column: 1; grid-row: 1; justify-self: center; }
@@ -4216,6 +4251,10 @@ body.invite-page.app-ready .container {
   .media-advice-dialog .media-advice-service-select { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .media-advice-dialog[data-media-advice-closing], .media-advice-dialog[data-media-advice-closing]::backdrop,
+  .media-advice-dialog button[data-apply-pending]::after { animation: none; }
+  .media-advice-transfer-status.is-revealing { animation: none; }
+  .media-advice-transferred-field { animation: none; border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
   .media-advice-chat .mykola-bubble, .media-advice-chat .user-bubble { animation: none; }
   .media-advice-chat .mykola-typing-dot { animation: none; opacity: .7; }
 }
