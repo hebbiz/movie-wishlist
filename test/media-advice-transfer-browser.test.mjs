@@ -15,11 +15,16 @@ const row = (url = href, id = 'first') => ({ id: 'authored:' + id, filmId: film.
   provider: { key: 'appletvplus', sourceName: 'Apple TV+' }, provenance: { source: 'AUTHORED' },
   access: { state: 'reported', value: 'subscription' }, audio: { state: 'reported-positive' },
   subtitles: { state: 'reported-positive' }, conflicts: [], link: { href: url } });
+function compositeColor(foreground, background) {
+  const channels = foreground.match(/[\d.]+/g).map(Number), behind = background.match(/[\d.]+/g).slice(0, 3).map(Number);
+  const alpha = channels[3] ?? 1;
+  return `rgb(${channels.slice(0, 3).map((value, index) => value * alpha + behind[index] * (1 - alpha)).join(', ')})`;
+}
 function contrastRatio(foreground, background) {
   const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number)
     .map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
     .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
-  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  const values = [luminance(compositeColor(foreground, background)), luminance(background)].sort((a, b) => b - a);
   return (values[0] + .05) / (values[1] + .05);
 }
 const sdk = `
@@ -1147,6 +1152,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           const range = document.createRange(); if (label) range.selectNodeContents(label);
           return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
             outline: style.outlineStyle, textColor: style.color, borderColor: style.borderTopColor,
+            iconStroke: svg && getComputedStyle(svg).stroke, starFill: svg && getComputedStyle(svg.querySelector('path[fill]')).fill,
             cardBackground: getComputedStyle(formPanel).backgroundColor,
             decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
             layoutWidth: svg?.clientWidth, layoutHeight: svg?.clientHeight,
@@ -1161,7 +1167,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
             labelLines: label ? range.getClientRects().length : 0, overflow: button.scrollWidth > button.clientWidth + 1 };
         });
         assert.deepEqual({ active: icon.active, visibleFocus: icon.visibleFocus, background: icon.background },
-          { active: false, visibleFocus: false, background: 'rgba(0, 0, 0, 0)' }, 'the advice entry has no retained focus or selected-looking background');
+          { active: false, visibleFocus: false, background: 'rgba(214, 178, 94, 0.04)' }, 'the advice entry returns to its ordinary muted background without retained focus');
         assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
         assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.layoutWidth, height: icon.layoutHeight },
           { decorative: 'true', focusable: 'false', width: 24, height: 22 }, 'the decorative icon keeps its layout slot');
@@ -1174,21 +1180,34 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(icon.tapHeight, 44, 'the existing touch height is unchanged');
         assert.ok(icon.fullWidth && icon.labelLines === 1, 'the full-width button and single-line label keep their geometry');
         assert.ok(icon.fits && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
-        assert.ok(contrastRatio(icon.textColor, icon.cardBackground) >= 4.5, 'secondary-button text retains readable contrast');
-        assert.ok(contrastRatio(icon.borderColor, icon.cardBackground) >= 3, 'the muted boundary remains distinguishable from the card');
+        const buttonBackground = compositeColor(icon.background, icon.cardBackground);
+        const border = compositeColor(icon.borderColor, buttonBackground);
+        assert.equal(icon.textColor, 'rgba(214, 178, 94, 0.8)');
+        assert.equal(icon.borderColor, 'rgba(214, 178, 94, 0.5)');
+        assert.equal(icon.iconStroke, icon.textColor, 'the catalogue outline inherits the muted text color');
+        assert.equal(icon.starFill, icon.textColor, 'the unchanged star drawing shares the muted gold');
+        const normalContrast = contrastRatio(icon.textColor, buttonBackground);
+        assert.ok(normalContrast >= 4.5, 'secondary-button text retains contrast after both alpha layers');
+        assert.ok(contrastRatio(border, icon.cardBackground) >= 3 && contrastRatio(border, buttonBackground) >= 3,
+          'the muted boundary remains distinguishable from the card and its own background');
         if (method === 'keyboard') {
           assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), true);
           await entry.hover();
           const hover = await entry.evaluate(button => {
-            const style = getComputedStyle(button), channels = style.backgroundColor.match(/[\d.]+/g).map(Number);
-            return { color: style.color, background: channels.length === 4 && channels[3] === 0
-              ? getComputedStyle(formPanel).backgroundColor : style.backgroundColor, height: button.getBoundingClientRect().height };
+            const style = getComputedStyle(button);
+            return { color: style.color, background: style.backgroundColor, border: style.borderTopColor, height: button.getBoundingClientRect().height };
           });
-          assert.ok(contrastRatio(hover.color, hover.background) >= 4.5, 'a real fine-pointer hover preserves text contrast');
+          assert.equal(hover.background, 'rgba(214, 178, 94, 0.09)');
+          assert.equal(hover.border, 'rgba(214, 178, 94, 0.55)');
+          assert.equal(hover.color, icon.textColor);
+          assert.ok(contrastRatio(hover.color, compositeColor(hover.background, icon.cardBackground)) >= 4.5,
+            'a real fine-pointer hover preserves contrast against the composited background');
           assert.equal(hover.height, 44, 'hover does not resize the touch target');
           assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'hover does not move the final focus');
           await page.mouse.move(0, 0);
         }
+        console.log('Muted Mykola entry', JSON.stringify({ kind, method, motion, textContrast: Number(normalContrast.toFixed(2)),
+          borderContrast: Number(contrastRatio(border, buttonBackground).toFixed(2)), tapHeight: icon.tapHeight }));
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         if (method === 'keyboard') {
           await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'cancelEditButton');
