@@ -197,7 +197,15 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       // No app request is in flight here; this buffer remains within freshness.
       await page.clock.pauseAt(installedNow + 1000);
     }
+    async function finishReveal(page) {
+      for (let elapsed = 0; elapsed <= 250; elapsed++) {
+        if (!await page.evaluate(() => !!mediaAdviceTransferFeedback?.scrolling)) return;
+        await page.clock.runFor(1);
+      }
+      assert.fail('owned viewport reveal should finish within its180ms sequence and initial frame');
+    }
     async function beginAccent(page) {
+      await finishReveal(page);
       // The normal accent intentionally starts after two paint frames. Move
       // the paused browser clock to the actual accent start. The prefilled
       // visual hint deliberately exists before these paint frames.
@@ -207,8 +215,12 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       }
       assert.fail('accent or immediate no-op/reduced-motion hint should begin within two frames');
     }
-    async function transferWithoutReplacement(page, { advanceFrames = true } = {}) {
+    async function transferWithoutReplacement(page, { advanceFrames = true, advanceClosing = true } = {}) {
       await choose(page).evaluate(button => button.click());
+      await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true',
+        'authorized transfer should begin closing without committing the form early');
+      if (!advanceClosing) return;
+      if (await page.evaluate(() => mediaAdviceController.dialog.open)) await page.clock.fastForward(180);
       await eventually(page, () => !mediaAdviceController.dialog.open, 'authorized transfer should return to the local form');
       if (advanceFrames) await beginAccent(page);
     }
@@ -239,6 +251,25 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const next = await page.evaluate(() => ({ id: document.activeElement.id, body: document.activeElement === document.body }));
       if (previous.visible) assert.equal(next.id, previous.id);
       else assert.ok(next.id === previous.id || next.body, 'a hidden focused child may be blurred natively to BODY');
+    }
+    async function applyGeometry(trigger) {
+      return trigger.evaluate(button => {
+        const dialog = button.closest('dialog'), rect = element => {
+          if (!element) return null; const value = element.getBoundingClientRect();
+          return { top: value.top, left: value.left, width: value.width, height: value.height };
+        };
+        return { dialog: rect(dialog), answer: rect(dialog.querySelector('.media-advice-answer')),
+          preview: rect(dialog.querySelector('.media-advice-preview')), button: rect(button), scroll: dialog.scrollTop, window: scrollY,
+          notice: dialog.querySelector('.media-advice-notice')?.textContent ?? '' };
+      });
+    }
+    function assertApplyGeometry(actual, expected) {
+      for (const key of ['dialog', 'answer', 'preview', 'button']) {
+        if (expected[key] === null) assert.equal(actual[key], null);
+        else for (const dimension of Object.keys(expected[key])) assert.ok(Math.abs(actual[key][dimension] - expected[key][dimension]) <= 0.5,
+          `${key}.${dimension} stays fixed while authorization is pending and the same view fades`);
+      }
+      assert.equal(actual.scroll, expected.scroll); assert.equal(actual.window, expected.window); assert.equal(actual.notice, expected.notice);
     }
     async function returned(page, state, medium, url, { unchanged = false, add = false } = {}) {
       await page.waitForFunction(() => !mediaAdviceController.dialog.open);
@@ -356,7 +387,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       state.pending.splice(0).forEach(resolve => resolve());
       if (mode === 'fast-double') await returned(page, state, 'Apple TV / iTunes', href);
       else {
-        await page.waitForTimeout(60);
+        await page.waitForTimeout(260);
         assert.equal(await page.locator('#recommended_medium').inputValue(), replacing ? 'DVD' : '');
         assert.equal(await page.locator('#purchase_url').inputValue(), mode.endsWith('form-edit') || mode === 'replace-edit' ? 'https://manual.example.invalid/changed' : replacing ? oldHref : '');
         await assertFeedbackCleared(page);
@@ -581,9 +612,16 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await pauseClock(page);
         await page.evaluate(() => {
           window.authoredRevealCalls = [];
-          const nativeBy = window.scrollBy, nativeIntoView = Element.prototype.scrollIntoView;
+          const nativeBy = window.scrollBy, nativeTo = window.scrollTo, nativeIntoView = Element.prototype.scrollIntoView;
           window.scrollBy = function (...args) {
-            authoredRevealCalls.push({ kind: 'scrollBy', args }); return nativeBy.apply(this, args);
+            const before = scrollY, result = nativeBy.apply(this, args);
+            if (document.getElementById('mediaAdviceTransferStatus').textContent && scrollY !== before) authoredRevealCalls.push({ kind: 'scrollBy', from: before, to: scrollY, at: performance.now() });
+            return result;
+          };
+          window.scrollTo = function (...args) {
+            const before = scrollY, result = nativeTo.apply(this, args);
+            if (document.getElementById('mediaAdviceTransferStatus').textContent && scrollY !== before) authoredRevealCalls.push({ kind: 'scrollTo', from: before, to: scrollY, at: performance.now() });
+            return result;
           };
           Element.prototype.scrollIntoView = function (options) {
             if (['recommended_medium', 'purchase_url', 'submitButton', 'mediaAdviceTransferStatus'].includes(this.id)) {
@@ -593,6 +631,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
           };
         });
         await transferWithoutReplacement(page, { advanceFrames: false });
+        await finishReveal(page);
         const geometry = await page.evaluate(() => {
           const viewport = visualViewport, top = viewport?.offsetTop ?? 0, bottom = top + (viewport?.height ?? innerHeight);
           return ['recommended_medium', 'purchase_url'].map(id => {
@@ -632,7 +671,15 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         await page.clock.fastForward(100);
         const colors = await accents(page).evaluateAll(fields => fields.map(field => getComputedStyle(field).borderColor));
         assert.deepEqual(colors, ['rgb(214, 178, 94)', 'rgb(214, 178, 94)'], 'gold remains visible during the initial held phase');
-        assert.equal(await page.evaluate(() => authoredRevealCalls.length), 1, 'one minimal initial reveal covers the fields and future Save hint');
+        const revealCalls = await page.evaluate(() => authoredRevealCalls);
+        if (motion === 'reduce') assert.deepEqual(revealCalls.map(call => call.kind), ['scrollBy'], 'reduced motion reveals the needed range once without animation');
+        else {
+          assert.ok(revealCalls.length > 1 && revealCalls.every(call => call.kind === 'scrollTo'), 'normal reveal is a coordinated series of owned frames');
+          const direction = Math.sign(revealCalls.at(-1).to - revealCalls[0].from), total = Math.abs(revealCalls.at(-1).to - revealCalls[0].from);
+          assert.ok(revealCalls.every(call => Math.sign(call.to - call.from) === direction), 'owned frames progress monotonically toward the fields');
+          assert.ok(Math.max(...revealCalls.map(call => Math.abs(call.to - call.from))) < total, 'no frame performs the whole reveal as an instant jump');
+          assert.ok(revealCalls.at(-1).at - revealCalls[0].at <= 200, 'the one owned reveal stays within its180ms duration plus frame rounding');
+        }
         if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-visible-accent-${width}-${motion}-${motion === 'no-preference' ? 'controlled-phase100' : 'static'}.png` });
         if (motion === 'no-preference') {
           await page.clock.fastForward(1100);
@@ -642,7 +689,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.deepEqual(await highlightedFields(page), []);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
         await feedbackVisible(page);
-        assert.equal(await page.evaluate(() => authoredRevealCalls.length), 1, 'completion does not scroll again when the anticipated Save hint fits');
+        assert.deepEqual(await page.evaluate(() => authoredRevealCalls), revealCalls, 'completion does not scroll again when the anticipated Save hint fits');
         await localOnly(page, state);
       });
     }
@@ -729,6 +776,154 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await page.clock.fastForward(5000);
       await assertFeedbackCleared(page);
       await assertNoLateSaveFocus(page, previous);
+      assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
+      assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
+    });
+
+    for (const [width, height, isMobile] of [[375, 812, true], [420, 912, true], [1280, 900, false]]) {
+      for (const replacing of [false, true]) await t.test(`stable authorization and180ms close before local commit / ${width}px / ${replacing ? 'replacement' : 'fast'}`, async t => {
+        const { page, state } = await setup(t, width, { height, isMobile, ...(replacing ? { medium: 'DVD', url: oldHref } : {}) });
+        if (replacing) await choose(page).click();
+        const trigger = replacing ? apply(page) : choose(page);
+        await trigger.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(350); // Let the initial authored chat bubbles settle before measuring pending UI.
+        await pauseClock(page); state.mode = 'hold';
+        await page.evaluate(() => {
+          window.authoredNativeCloseViews = [];
+          const nativeClose = HTMLDialogElement.prototype.close;
+          HTMLDialogElement.prototype.close = function (...args) {
+            authoredNativeCloseViews.push({ previewVisible: !!this.querySelector('.media-advice-preview') && !this.querySelector('.media-advice-preview').hidden,
+              chatHidden: this.querySelector('.media-advice-chat')?.hidden });
+            return nativeClose.apply(this, args);
+          };
+        });
+        const before = await applyGeometry(trigger), originalText = await trigger.textContent();
+        await trigger.evaluate(button => { button.focus({ preventScroll: true }); button.click(); });
+        for (let attempt = 0; state.applyChecks !== 1 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(state.applyChecks, 1);
+        assertApplyGeometry(await applyGeometry(trigger), before);
+        assert.equal(await trigger.textContent(), originalText); assert.equal(await trigger.isDisabled(), true);
+        assert.equal(await trigger.evaluate(button => getComputedStyle(button).color), 'rgba(0, 0, 0, 0)', 'the spinner replaces the visible label without changing its accessible name');
+        assert.equal(await page.getByRole('button', { name: originalText.trim(), exact: true }).count(), 1);
+        assert.equal(await trigger.getAttribute('aria-busy'), 'true'); assert.equal(await trigger.getAttribute('data-apply-pending'), 'true');
+        const spinner = await trigger.evaluate(button => { const style = getComputedStyle(button, '::after'); return { position: style.position, animation: style.animationName, width: style.width, height: style.height }; });
+        assert.deepEqual(spinner, { position: 'absolute', animation: 'mediaAdviceApplySpin', width: '18px', height: '18px' });
+        const pendingStatus = page.locator('.media-advice-dialog > .media-advice-sr-only[role=status]');
+        assert.match(await pendingStatus.textContent(), /Перевіряю доступ перед перенесенням/);
+        assert.equal(await pendingStatus.evaluate(element => element.closest('.media-advice-chat')), null, 'pending speech lives outside the measured chat');
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-pending-${width}-${replacing ? 'replacement' : 'fast'}.png` });
+        state.pending.splice(0).forEach(resolve => resolve());
+        await eventually(page, () => mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'authorized transfer should fade the existing view');
+        assertApplyGeometry(await applyGeometry(trigger), before);
+        assert.equal(await page.locator('#recommended_medium').inputValue(), replacing ? 'DVD' : '');
+        assert.equal(await page.locator('#purchase_url').inputValue(), replacing ? oldHref : '');
+        assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '', 'form feedback is not prepared before the fade commits');
+        const closeEffects = await page.locator('.media-advice-dialog').evaluate(dialog => {
+          const effects = dialog.getAnimations().filter(animation => animation.animationName === 'mediaAdviceClose');
+          if (!effects.length) throw Error('Expected the actual closing CSSAnimation');
+          const result = effects.map(animation => ({ duration: animation.effect.getTiming().duration,
+            frames: animation.effect.getKeyframes().map(frame => ({ offset: frame.computedOffset, opacity: frame.opacity })) }));
+          for (const animation of effects) { animation.pause(); animation.currentTime = 90; }
+          const backdrop = getComputedStyle(dialog, '::backdrop');
+          return { result, opacity: Number(getComputedStyle(dialog).opacity), backdropAnimation: backdrop.animationName, backdropDuration: backdrop.animationDuration };
+        });
+        for (const effect of closeEffects.result) assert.deepEqual(effect, { duration: 180, frames: [{ offset: 0, opacity: '1' }, { offset: 1, opacity: '0' }] });
+        assert.ok(closeEffects.opacity > 0 && closeEffects.opacity < 1);
+        assert.equal(closeEffects.backdropAnimation, 'mediaAdviceClose'); assert.equal(closeEffects.backdropDuration, '0.18s');
+        await page.clock.fastForward(179);
+        assert.equal(await page.evaluate(() => mediaAdviceController.dialog.open), true);
+        assert.equal(await page.locator('#purchase_url').inputValue(), replacing ? oldHref : '');
+        assert.equal(await announcement(page).textContent(), '');
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/transfer-closing-${width}-${replacing ? 'replacement' : 'fast'}-controlled-phase90.png` });
+        await page.clock.fastForward(1);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'fade completion closes before announcing transferred form values');
+        assert.equal(await page.locator('#recommended_medium').inputValue(), 'Apple TV / iTunes');
+        assert.equal(await page.locator('#purchase_url').inputValue(), href);
+        assert.match(await page.locator('#mediaAdviceTransferStatus').textContent(), /Пораду перенесено/);
+        if (replacing) assert.deepEqual(await page.evaluate(() => authoredNativeCloseViews[0]), { previewVisible: true, chatHidden: true }, 'replacement preview remains intact until native close');
+        await localOnly(page, state);
+      });
+    }
+
+    for (const action of ['escape', 'preview-back', 'group', 'user', 'rights', 'form-edit', 'native-close', 'reopen']) await t.test(`closing phase revalidates ${action} before committing`, async t => {
+      const replacing = action === 'preview-back';
+      const { page, state } = await setup(t, 420, { height: 912, isMobile: true, ...(replacing ? { medium: 'DVD', url: oldHref } : {}) });
+      if (replacing) await choose(page).click();
+      await pauseClock(page);
+      if (replacing) await apply(page).evaluate(button => button.click());
+      else await transferWithoutReplacement(page, { advanceClosing: false });
+      await eventually(page, () => mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'authorized apply should be closing');
+      assert.equal(await page.locator('#mediaAdviceTransferStatus').textContent(), '');
+      await page.evaluate(action => {
+        if (action === 'escape') mediaAdviceController.dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+        if (action === 'preview-back') [...mediaAdviceController.dialog.querySelectorAll('button')].find(button => button.textContent === 'Назад до порад').click();
+        if (action === 'group') { currentGroupId = 'changed-group'; mediaAdviceController.refresh(); }
+        if (action === 'user') { currentUser = { id: 'changed-user' }; mediaAdviceController.refresh(); }
+        if (action === 'rights') { currentRole = 'viewer'; mediaAdviceController.editingAccessChanged(); }
+        if (action === 'form-edit') document.getElementById('purchase_url').value = 'https://manual.example.invalid/during-close?exact=%2f#Keep';
+        if (action === 'native-close' || action === 'reopen') mediaAdviceController.dialog.close();
+        if (action === 'reopen') document.getElementById('mediaAdviceEntry').click();
+      }, action);
+      await page.clock.fastForward(1000);
+      assert.equal(await page.locator('#recommended_medium').inputValue(), replacing ? 'DVD' : '');
+      assert.equal(await page.locator('#purchase_url').inputValue(), action === 'form-edit' ? 'https://manual.example.invalid/during-close?exact=%2f#Keep' : replacing ? oldHref : '');
+      await assertFeedbackCleared(page);
+      assert.equal(await page.locator('[data-media-advice-closing]').count(), 0); assert.equal(await page.locator('[data-apply-pending]').count(), 0);
+      assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
+      assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
+    });
+
+    await t.test('owned viewport movement follows only the changed URL and stops when the user interacts', async t => {
+      for (const interrupted of [false, true]) {
+        const { page, state } = await setup(t, 420, { height: 912, isMobile: true, entryAtTop: true, medium: 'Apple TV / iTunes' });
+        await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+        const before = await page.evaluate(() => ({ y: scrollY, urlTop: document.getElementById('purchase_url').getBoundingClientRect().top,
+          mediumBottom: document.getElementById('recommended_medium').getBoundingClientRect().bottom, scrolling: mediaAdviceTransferFeedback?.scrolling }));
+        assert.equal(before.scrolling, true); assert.ok(before.urlTop < 0 && before.mediumBottom < 0);
+        if (interrupted) {
+          await page.clock.runFor(80);
+          const partial = await page.evaluate(() => ({ y: scrollY, scrolling: mediaAdviceTransferFeedback?.scrolling }));
+          assert.equal(partial.scrolling, true); assert.notEqual(partial.y, before.y);
+          assert.ok(Math.abs(partial.y - before.y) < Math.abs(before.urlTop - 12), 'an intermediate frame never completes the entire URL reveal');
+          await page.evaluate(() => document.dispatchEvent(new Event('wheel', { bubbles: true })));
+          await beginAccent(page);
+          assert.equal(await page.evaluate(() => scrollY), partial.y, 'user interaction cancels remaining owned scroll frames');
+          await page.clock.fastForward(2400);
+          assert.equal(await page.evaluate(() => scrollY), partial.y);
+          assert.notEqual(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        } else {
+          await finishReveal(page);
+          const after = await page.evaluate(() => ({ y: scrollY, urlTop: document.getElementById('purchase_url').getBoundingClientRect().top,
+            mediumBottom: document.getElementById('recommended_medium').getBoundingClientRect().bottom }));
+          assert.ok(Math.abs(after.urlTop - 12) <= 1, 'the changed URL receives the nearest viewport inset');
+          assert.ok(after.mediumBottom < 0, 'an unchanged medium above the URL is not included in the reveal range');
+          assert.ok(Math.abs(after.y - (before.y + before.urlTop - 12)) <= 1);
+          await beginAccent(page);
+          assert.deepEqual(await highlightedFields(page), ['purchase_url']);
+          await page.clock.fastForward(2400);
+          assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
+        }
+        assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
+        await localOnly(page, state);
+      }
+    });
+
+    await t.test('closing the form during its owned reveal cancels every remaining scroll frame', async t => {
+      const { page, state } = await setup(t, 375, { height: 812, isMobile: true, entryAtTop: true });
+      await pauseClock(page); await transferWithoutReplacement(page, { advanceFrames: false });
+      await page.clock.runFor(80);
+      assert.equal(await page.evaluate(() => mediaAdviceTransferFeedback?.scrolling), true);
+      await watchLateSaveFocus(page);
+      await page.evaluate(() => {
+        resetFormMode(); window.authoredLateRevealCalls = [];
+        const nativeTo = window.scrollTo;
+        window.scrollTo = function (...args) { authoredLateRevealCalls.push(args); return nativeTo.apply(this, args); };
+      });
+      const scroll = await page.evaluate(() => scrollY), focus = await focusSnapshot(page);
+      await page.clock.fastForward(4000);
+      assert.equal(await page.evaluate(() => scrollY), scroll);
+      assert.deepEqual(await page.evaluate(() => authoredLateRevealCalls), []);
+      await assertFeedbackCleared(page); await assertNoLateSaveFocus(page, focus);
       assert.equal(await page.evaluate(() => authoredDBWrites.length), 0);
       assert.equal(state.discoveries, 1); assert.deepEqual(state.remote, []);
     });

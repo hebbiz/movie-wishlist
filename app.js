@@ -307,7 +307,7 @@ function clearMediaAdviceTransferStatus() {
   document.getElementById('mediaAdviceTransferAnnouncement').textContent = '';
 }
 
-function revealMediaAdviceTransferFields(fields) {
+function mediaAdviceTransferRevealDelta(fields) {
   const rects = fields.map(field => field.getBoundingClientRect());
   const viewport = window.visualViewport;
   const visibleTop = (viewport?.offsetTop ?? 0) + 12;
@@ -319,8 +319,7 @@ function revealMediaAdviceTransferFields(fields) {
   // Prefer one reveal for fields + Save + hint. A short viewport first shows
   // the changed fields, rather than spending their whole accent offscreen.
   if (futureBottom - top <= visibleBottom - visibleTop) bottom = futureBottom;
-  const delta = top < visibleTop ? top - visibleTop : bottom > visibleBottom ? bottom - visibleBottom : 0;
-  if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+  return top < visibleTop ? top - visibleTop : bottom > visibleBottom ? bottom - visibleBottom : 0;
 }
 
 function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedURL }) {
@@ -346,7 +345,7 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
   status.textContent = message;
   const contextKey = JSON.stringify(mediaAdviceContext()), returnFocus = document.activeElement;
   const feedback = { fields, events: new AbortController(), observer: null, timer: null, hintTimer: null,
-    frame: null, interacted: false, announced: false, focused: false };
+    frame: null, scrolling: false, interacted: false, announced: false, focused: false };
   mediaAdviceTransferFeedback = feedback;
   const current = () => mediaAdviceTransferFeedback === feedback && contextKey === JSON.stringify(mediaAdviceContext()) &&
     !!mediaAdviceContext() && movieForm.getClientRects().length > 0 && !mediaAdviceController?.dialog.open;
@@ -408,18 +407,47 @@ function showMediaAdviceTransferStatus({ changed, changedFields = [], preservedU
   };
   reducedMotion.addEventListener('change', event => {
     if (!event.matches) return;
+    if (mediaAdviceTransferFeedback !== feedback) return;
+    if (!current()) return clearMediaAdviceTransferStatus();
     if (feedback.frame !== null) cancelAnimationFrame(feedback.frame);
+    feedback.scrolling = false;
+    if (fields.length && !feedback.interacted) {
+      const delta = mediaAdviceTransferRevealDelta(fields);
+      if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+    }
     beginAccent();
   }, { signal: feedback.events.signal });
   if (fields.length) {
-    revealMediaAdviceTransferFields(fields);
-    if (reducedMotion.matches) beginAccent();
-    else feedback.frame = requestAnimationFrame(() => {
-      if (mediaAdviceTransferFeedback !== feedback) return;
-      if (!current()) return clearMediaAdviceTransferStatus();
-      // Paint the restored, visible form before starting its short accent.
-      feedback.frame = requestAnimationFrame(beginAccent);
-    });
+    const painted = () => {
+      feedback.scrolling = false;
+      feedback.frame = requestAnimationFrame(() => {
+        if (mediaAdviceTransferFeedback !== feedback) return;
+        if (!current()) return clearMediaAdviceTransferStatus();
+        feedback.frame = requestAnimationFrame(beginAccent);
+      });
+    };
+    const delta = mediaAdviceTransferRevealDelta(fields);
+    if (reducedMotion.matches) {
+      if (delta) window.scrollBy({ top: delta, behavior: 'instant' });
+      beginAccent();
+    } else if (delta) {
+      // Own every scroll frame so closing/resetting the form cannot leave a
+      // native smooth scroll running. User interaction stops further movement.
+      const initialY = window.scrollY; let started;
+      feedback.scrolling = true;
+      const reveal = time => {
+        feedback.frame = null;
+        if (mediaAdviceTransferFeedback !== feedback) return;
+        if (!current()) return clearMediaAdviceTransferStatus();
+        if (feedback.interacted) return painted();
+        started ??= time;
+        const progress = Math.min((time - started) / 180, 1);
+        window.scrollTo({ top: initialY + delta * (1 - (1 - progress) ** 3), behavior: 'instant' });
+        if (progress < 1) feedback.frame = requestAnimationFrame(reveal);
+        else painted();
+      };
+      feedback.frame = requestAnimationFrame(reveal);
+    } else painted();
   }
   if (!fields.length) {
     finish();
@@ -588,7 +616,7 @@ import("./src/media-advice/media-advice.mjs").then(({ createMediaAdvice }) => {
     cachedAvailability: true,
     preparedEntry: c => mediaAdviceAccessPreparation?.peek(c) === true,
     canApply: canApplyMediaAdvice,
-    validateApply: c => canApplyMediaAdvice() ? mediaAdviceRequest('apply-capability', c) : false,
+    validateApply: (c, { signal } = {}) => canApplyMediaAdvice() ? mediaAdviceRequest('apply-capability', c, signal) : false,
     validateDiagnostics: (c, { signal }) => mediaAdviceRequest('diagnostic-capability', c, signal),
     discover: async (c, { signal }) => (await mediaAdviceRequest("discover", c, signal)).result,
     renewContext: () => {

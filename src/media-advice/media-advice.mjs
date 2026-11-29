@@ -68,7 +68,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   dialog.setAttribute('aria-label', 'Поради носіїв від Миколи'); doc.body.append(dialog);
   let session = null, generation = 0, controller = null, capabilityGeneration = 0, selectionToken = null, refreshFlight = null, entryCheck = null, diagnosticCheck = null;
   let access = normalizeMediaCapabilities(false), diagnosticRevision = 0;
-  let returnFocus, viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice;
+  let returnFocus, viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice, applyStatus, applyFlight;
   // View freshness only. The server's 30-minute action ledger is NOT extended.
   const freshnessMs = 30 * 60 * 1000;
   const key = c => c && JSON.stringify([c.userId, c.groupId, c.imdbId, c.listId ?? null, c.formSession, c.title ?? null, c.year ?? null]);
@@ -83,6 +83,10 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     if (text) body.append(node('p', text)); row.append(avatar, body); chat.append(row); return body;
   }
   function tell(text) { if (notice) { notice.textContent = text; notice.hidden = !text; } }
+  function cancelSelection() {
+    const token = selectionToken; selectionToken = null;
+    token?.cancel?.();
+  }
   function diagnosticBubble() {
     if (!access.mykola_media_advice_diagnostics || !chat || session?.loading || chat.querySelector('.media-advice-report-bubble')) return;
     const last = bubble('Якщо щось не зійшлося, тут є подробиці для пілоту.'); last.classList.add('media-advice-report-bubble'); last.append(button('Діагностичний звіт', showReport));
@@ -108,23 +112,31 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     return updateAccess(value);
   }
   function returnToChat(message) {
-    selectionToken = null; preview?.remove(); preview = null;
+    cancelSelection(); preview?.remove(); preview = null;
     if (diagnostics) diagnostics.hidden = true;
     if (chat) chat.hidden = false;
     if (valid()) dialog.scrollTop = session.chatScroll ?? 0;
     tell(message ?? '');
-    if (dialog.open && viewReturnFocus?.isConnected && !viewReturnFocus.closest('[hidden]')) viewReturnFocus.focus({ preventScroll: true });
+    if (dialog.open) {
+      const target = viewReturnFocus?.isConnected && !viewReturnFocus.disabled && !viewReturnFocus.closest('[hidden]')
+        ? viewReturnFocus : dialog.querySelector('header')?.querySelector('button');
+      target?.focus({ preventScroll: true });
+    }
   }
-  function close() {
-    selectionToken = null;
-    if (preview) returnToChat();
-    if (session) session.dialogScroll = dialog.scrollTop;
+  function close({ transferred = false } = {}) {
+    // A successful fade must keep its exact view until native close. Cleaning
+    // the preview first would resize and refocus the still-visible dialog.
+    if (!transferred) cancelSelection();
+    if (preview && !transferred) returnToChat();
+    if (session) session.dialogScroll = transferred && preview ? session.chatScroll ?? 0 : dialog.scrollTop;
     dialog.close();
+    cancelSelection();
+    if (preview) returnToChat();
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     doc.defaultView.scrollTo(0, scrollY);
   }
   function invalidate() {
-    clearTimeout(freshnessTimer); selectionToken = null; generation++; capabilityGeneration++; diagnosticRevision++;
+    clearTimeout(freshnessTimer); cancelSelection(); generation++; capabilityGeneration++; diagnosticRevision++;
     diagnosticCheck?.controller.abort();
     controller?.abort(); controller = null; session = null; refreshFlight = entryCheck = diagnosticCheck = null; access = normalizeMediaCapabilities(false); entry.hidden = true;
     if (dialog.open) dialog.close(); dialog.replaceChildren(); chat = preview = diagnostics = notice = staleNotice = viewReturnFocus = null;
@@ -175,7 +187,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     if (!updateDisplayAccess(ok)) return invalidate();
     const next = renewContext();
     if (!next || key(next) !== key(context()) || ['userId', 'groupId', 'imdbId', 'listId', 'title', 'year'].some(k => (c[k] ?? null) !== (next[k] ?? null)) || next.formSession === c.formSession) return invalidate();
-    clearTimeout(freshnessTimer); generation++; controller?.abort(); selectionToken = null;
+    clearTimeout(freshnessTimer); generation++; controller?.abort(); cancelSelection();
     session = { context: { ...next }, key: key(next), used: false, result: null };
     // Explicit refresh alone creates a new bounded ledger action. Server rate,
     // identity, authorization, reservation, deadlines and caps remain in force.
@@ -206,7 +218,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     if (!access.mykola_media_advice_diagnostics) return;
     if (validateDiagnostics && !await verifyDiagnostics()) return;
     if (!valid() || !dialog.open || !access.mykola_media_advice_diagnostics) return;
-    markStale(); selectionToken = null; session.chatScroll = dialog.scrollTop;
+    markStale(); cancelSelection(); session.chatScroll = dialog.scrollTop;
     viewReturnFocus = doc.activeElement;
     diagnostics.replaceChildren(node('h3', 'Діагностичний звіт'), node('p', 'Лише для пілоту. Звіт нікуди не надсилається автоматично.'), button('← До порад', () => returnToChat()));
     const text = node('textarea'); text.readOnly = true; text.value = reportText(); text.setAttribute('aria-label', 'Короткий звіт для копіювання'); text.rows = 14;
@@ -283,7 +295,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     const selected = groups.find(info => info.group.key === session.platformKey) ?? groups.find(info => !info.group.readOnly) ?? groups[0];
     function showActions(info) {
       if (!valid()) return invalidate();
-      selectionToken = null; session.platformKey = info.group.key;
+      cancelSelection(); session.platformKey = info.group.key;
       for (const item of controls) item.button.setAttribute('aria-pressed', String(item.info === info));
       actions.replaceChildren();
       const group = info.group;
@@ -332,7 +344,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
       if (transfer && !transfer.url && readForm().purchase_url && !group.readOnly && canApply()) {
         const label = node('label'), check = node('input'); check.type = 'checkbox';
         label.className = 'media-advice-clear-warning';
-        check.addEventListener('change', () => { selectionToken = null; });
+        check.addEventListener('change', cancelSelection);
         label.append(check, doc.createTextNode('Явно очистити попереднє посилання. Нового придатного посилання немає.'));
         actions.append(label); clearMissing = check;
       }
@@ -373,14 +385,16 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   }
   function render() {
     const hadFocus = dialog.open && dialog.contains(doc.activeElement);
-    selectionToken = null; preview = null;
+    cancelSelection(); preview = null;
     const header = node('header'); header.className = 'media-advice-header';
     const heading = node('div'), title = node('h2', 'Поради Миколи'), beta = node('span', 'Beta'); beta.className = 'media-advice-beta'; title.append(beta); heading.append(title);
     const film = node('p', `${session.context.title || 'Фільм'}${session.context.year ? ` · ${session.context.year}` : ''}`); film.className = 'media-advice-film'; heading.append(film);
     header.append(heading, button('← До картки', close));
     chat = node('div'); chat.className = 'media-advice-chat mykola-chat';
     diagnostics = node('section'); diagnostics.className = 'media-advice-diagnostics'; diagnostics.hidden = true;
-    dialog.replaceChildren(header, chat, diagnostics);
+    applyStatus = node('span'); applyStatus.className = 'media-advice-sr-only';
+    applyStatus.setAttribute('role', 'status'); applyStatus.setAttribute('aria-live', 'polite'); applyStatus.setAttribute('aria-atomic', 'true');
+    dialog.replaceChildren(header, applyStatus, chat, diagnostics);
     bubble(`Де подивитися «${session.context.title || 'цей фільм'}»?`, true);
     staleNotice = node('div'); staleNotice.className = 'media-advice-stale'; staleNotice.hidden = !session.stale; staleNotice.setAttribute('role', 'status');
     staleNotice.append(node('p', 'Це попередні результати, отримані понад 30 хвилин тому. Вони збережені для цієї картки, але актуальність потрібно перевірити.'));
@@ -424,23 +438,70 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   async function applySelection(plan, token, trigger) {
     if (token !== selectionToken || token.pending) return;
     token.pending = true; token.trigger = trigger;
-    if (trigger) trigger.disabled = true;
+    token.controller = new AbortController(); applyFlight = token;
+    const status = applyStatus;
+    if (trigger) { trigger.disabled = true; trigger.dataset.applyPending = 'true'; trigger.setAttribute('aria-busy', 'true'); }
+    if (status) status.textContent = 'Перевіряю доступ перед перенесенням…';
+    const cleanup = () => {
+      if (applyFlight !== token) return;
+      applyFlight = null; delete dialog.dataset.mediaAdviceClosing;
+      if (status) status.textContent = '';
+      if (trigger?.isConnected) {
+        delete trigger.dataset.applyPending; trigger.setAttribute('aria-busy', 'false'); trigger.disabled = !canApply();
+      }
+    };
+    token.cancel = () => { token.controller.abort(); cleanup(); };
     const epoch = generation, c = context(), current = session;
+    const active = () => epoch === generation && token === selectionToken && dialog.open && valid() && current === session;
     try {
-      let permitted = false; try { permitted = await validateApply(c); } catch {}
+      // The app transport has a 4s deadline. Bound arbitrary validators too,
+      // including callbacks that ignore abort, without retrying authorization.
+      const checked = await new Promise(resolve => {
+        let settled = false;
+        const finish = result => {
+          if (settled) return; settled = true; clearTimeout(timer);
+          token.controller.signal.removeEventListener('abort', aborted); resolve(result);
+        };
+        const aborted = () => finish({ cancelled: true });
+        const timer = setTimeout(() => { finish({ failed: true }); token.controller.abort(); }, 5000);
+        token.controller.signal.addEventListener('abort', aborted, { once: true });
+        try {
+          Promise.resolve(validateApply(c, { signal: token.controller.signal }))
+            .then(value => finish({ value }), () => finish({ failed: true }));
+        } catch { finish({ failed: true }); }
+      });
       markStale();
-      if (epoch !== generation || token !== selectionToken || !dialog.open || !valid() || current !== session) return;
-      if (!canApply() || !normalizeMediaCapabilities(permitted).mykola_media_advice) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
-      updateAccess(permitted);
+      if (!active() || checked.cancelled) return;
+      if (checked.failed) return returnToChat('Не вдалося перевірити доступ. Спробуйте обрати пораду ще раз. Повторного пошуку не буде.');
+      if (!canApply() || !normalizeMediaCapabilities(checked.value).mykola_media_advice) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
+      if (!applyPreview(plan, readForm())) return returnToChat('Поля змінилися. Оберіть варіант повторно.');
+      const motion = doc.defaultView.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if (motion && !motion.matches) {
+        delete dialog.dataset.mediaAdviceClosing; void dialog.offsetWidth;
+        dialog.dataset.mediaAdviceClosing = 'true'; void dialog.offsetWidth;
+        const completed = await new Promise(resolve => {
+          const finish = ok => {
+            clearTimeout(timer); token.controller.signal.removeEventListener('abort', aborted);
+            motion.removeEventListener?.('change', reduced); resolve(ok);
+          };
+          const aborted = () => finish(false), reduced = event => { if (event.matches) finish(true); };
+          const timer = setTimeout(() => finish(true), 180);
+          token.controller.signal.addEventListener('abort', aborted, { once: true });
+          motion.addEventListener?.('change', reduced);
+        });
+        if (!completed) return;
+      }
+      markStale();
+      if (!active()) return;
+      if (!canApply()) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
       const changes = applyPreview(plan, readForm());
       if (!changes) return returnToChat('Поля змінилися. Оберіть варіант повторно.');
       const changed = plan.changedFields.length > 0;
       if (changed) { writeForm(changes); session.applied = true; }
-      close();
+      close({ transferred: true }); updateAccess(checked.value);
       if (epoch === generation && current === session && valid()) onTransfer({ changed, changedFields: plan.changedFields, preservedURL: plan.preservedURL });
     } finally {
-      token.pending = false;
-      if (trigger?.isConnected && !(selectionToken?.pending && selectionToken.trigger === trigger)) trigger.disabled = !canApply();
+      token.pending = false; cleanup();
     }
   }
   function review(row, { clearMissing = false } = {}, trigger) {
@@ -449,13 +510,12 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     if (!canApply()) return returnToChat('Немає прав для перенесення в цю картку. Поради можна переглядати.');
     const plan = makePreview(row, readForm(), { clearMissing });
     if (!plan) return;
-    tell('');
     const token = selectionToken = {}; session.chatScroll = dialog.scrollTop;
     viewReturnFocus = doc.activeElement;
     if (!plan.replacesExisting && !session.stale) {
-      tell('Перевіряю доступ перед перенесенням…');
       return applySelection(plan, token, trigger);
     }
+    tell('');
     preview?.remove(); diagnostics.hidden = true; chat.hidden = true;
     preview = node('section'); preview.className = 'media-advice-preview';
     preview.append(node('h3', plan.replacesExisting ? 'Оновити картку?' : 'Перевірте актуальність'));
@@ -482,7 +542,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   function editingAccessChanged() {
     // Role changes affect writing, not global advice access or its one-shot
     // source ledger. Keep the already obtained result and chosen addresses.
-    selectionToken = null;
+    cancelSelection();
     if (preview) returnToChat('Права редагування змінилися. Перевірте вибір повторно.');
     if (valid() && !session.loading) render();
   }
@@ -531,7 +591,7 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   });
   dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
   dialog.addEventListener('close', () => {
-    selectionToken = null; if (preview) returnToChat();
+    cancelSelection(); if (preview) returnToChat();
     if (validateDiagnostics) {
       diagnosticCheck?.controller.abort();
       diagnosticRevision++; diagnosticCheck = null;

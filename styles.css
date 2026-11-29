@@ -4116,7 +4116,13 @@ body.invite-page.app-ready .container {
 .media-advice-entry:focus-visible, .media-advice-dialog :focus-visible { outline: 3px solid #d8bf7e; outline-offset: 3px; }
 .media-advice-dialog { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: 90dvh; overflow: auto; color: #f4f4f4; background: #181818; border: 1px solid #766440; border-radius: 16px; padding: 0 20px 20px; overscroll-behavior: contain; }
 .media-advice-dialog::backdrop { background: #0009; }
+.media-advice-dialog[data-media-advice-closing] { animation: mediaAdviceClose 180ms ease-out forwards; }
+.media-advice-dialog[data-media-advice-closing]::backdrop { animation: mediaAdviceClose 180ms ease-out forwards; }
+@keyframes mediaAdviceClose { from { opacity: 1; } to { opacity: 0; } }
 .media-advice-dialog button { width: auto; min-height: 44px; padding: 10px 14px; margin: 4px 0; font: inherit; border-radius: 10px; }
+.media-advice-dialog button[data-apply-pending][aria-busy="true"] { position: relative; color: transparent; }
+.media-advice-dialog button[data-apply-pending]::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid #766440; border-top-color: #d8bf7e; border-radius: 50%; animation: mediaAdviceApplySpin 900ms linear infinite; }
+@keyframes mediaAdviceApplySpin { to { transform: rotate(360deg); } }
 .media-advice-dialog p, .media-advice-dialog pre { overflow-wrap: anywhere; white-space: pre-wrap; }
 .media-advice-dialog label { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
 .media-advice-dialog input[type="checkbox"] { width: 22px; height: 22px; flex: 0 0 22px; }
@@ -4235,6 +4241,8 @@ body.invite-page.app-ready .container {
   .media-advice-dialog .media-advice-service-select { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .media-advice-dialog[data-media-advice-closing], .media-advice-dialog[data-media-advice-closing]::backdrop,
+  .media-advice-dialog button[data-apply-pending]::after { animation: none; }
   .media-advice-transfer-status.is-revealing { animation: none; }
   .media-advice-transferred-field { animation: none; border-color: #d6b25e; box-shadow: 0 0 0 3px rgba(214, 178, 94, .35); }
   .media-advice-chat .mykola-bubble, .media-advice-chat .user-bubble { animation: none; }
