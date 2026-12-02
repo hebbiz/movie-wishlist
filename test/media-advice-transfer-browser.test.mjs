@@ -131,6 +131,11 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         mainView.append(spacer);
         const entry = document.getElementById('mediaAdviceEntry');
         entry.scrollIntoView({ block: 'start', behavior: 'instant' });
+        // The compact entry may begin just above the URL field's bottom edge.
+        // Establish the intended offscreen control explicitly at every width;
+        // do not rely on the former full-width button's position below it.
+        const targetBottom = Math.max(...['recommended_medium', 'purchase_url'].map(id => document.getElementById(id).getBoundingClientRect().bottom));
+        if (targetBottom >= 0) window.scrollBy(0, targetBottom + 12);
         const before = ['recommended_medium', 'purchase_url'].map(id => {
           const rect = document.getElementById(id).getBoundingClientRect(); return { id, top: rect.top, bottom: rect.bottom };
         });
@@ -149,10 +154,16 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.deepEqual({ width: entryFocus.width, offset: entryFocus.offset, kind: entryFocus.kind }, { width: '1px', offset: '2px', kind: 'solid' },
         'keyboard focus remains visible with the lighter form accent at the selected pixel density');
         assert.ok(contrastRatio(entryFocus.color, entryFocus.background) >= 3, 'keyboard focus retains contrast against the card');
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'added_by', 'Tab continues to the next ordinary form field');
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'mediaAdviceEntry', 'ordinary Shift+Tab also reaches the advice entry');
+        assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), true);
         await page.keyboard.press('Enter');
       } else if (options.inputMethod === 'neutral-input') {
-        // A non-focusing activation leaves the input as the original invoker.
-        // This is an authored DOM lifecycle, not a claim about physical Safari.
+        // A non-focusing activation begins with the input active. Returning
+        // must still avoid reopening its keyboard. This authored DOM lifecycle
+        // is not a claim about physical Safari.
         await page.locator('#purchase_url').focus();
         await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
       } else if (options.inputMethod === 'touch') await activate(page, page.locator('#mediaAdviceEntry'), 'touch');
@@ -165,6 +176,19 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
     const back = page => page.getByRole('button', { name: 'Назад до порад', exact: true });
     const accents = page => page.locator('.media-advice-transferred-field');
     const announcement = page => page.locator('#mediaAdviceTransferAnnouncement');
+    async function watchReturnFocus(page) {
+      await page.evaluate(() => {
+        window.authoredReturnFocusEvents = [];
+        document.addEventListener('focusin', event => authoredReturnFocusEvents.push({
+          id: event.target.id, tag: event.target.tagName, dialogOpen: mediaAdviceController.dialog.open,
+        }), { capture: true });
+      });
+    }
+    async function assertNoEntryOrHeadingReturnFocus(page) {
+      const events = await page.evaluate(() => authoredReturnFocusEvents);
+      assert.equal(events.filter(event => ['mediaAdviceEntry', 'formTitle'].includes(event.id)).length, 0,
+        `return never focuses the advice entry or card heading, including native close restoration: ${JSON.stringify(events)}`);
+    }
     async function highlightedFields(page) { return accents(page).evaluateAll(fields => fields.map(field => field.id).sort()); }
     async function feedbackStructure(page) {
       const structure = await page.locator('#mediaAdviceTransferStatus').evaluate(element => {
@@ -1076,11 +1100,35 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await localOnly(page, state);
     });
 
-    await t.test('non-focusing entry activation preserves manual return but never refocuses a text input after transfer', async t => {
+    for (const [width, height, method] of [[375, 812, 'touch'], [420, 912, 'touch'], [1280, 900, 'keyboard']]) {
+      for (const motion of ['no-preference', 'reduce']) for (const exit of ['back', 'escape']) await t.test(`manual ${exit} returns neutrally without entry or heading focus or page scroll / ${width}px / ${motion}`, async t => {
+        const { page, state } = await setup(t, width, { height, isMobile: method === 'touch', inputMethod: method,
+          reducedMotion: motion, add: true, medium: 'DVD', url: oldHref });
+        await watchReturnFocus(page);
+        const beforeY = await page.evaluate(() => scrollY);
+        if (exit === 'escape') await page.keyboard.press('Escape');
+        else await activate(page, page.getByRole('button', { name: '← До картки', exact: true }), method);
+        await eventually(page, () => !mediaAdviceController.dialog.open, 'manual return closes the native dialog');
+        await page.waitForTimeout(100);
+        await assertNoEntryOrHeadingReturnFocus(page);
+        assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'manual return leaves neutral document focus without highlighting a control or opening a mobile keyboard');
+        assert.equal(await page.locator('#formTitle').getAttribute('tabindex'), null, 'the card heading does not become an automatic focus target');
+        assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), false);
+        assert.ok(Math.abs(await page.evaluate(() => scrollY) - beforeY) <= .5, 'manual return preserves the page scroll position');
+        assert.equal(await page.locator('#recommended_medium').inputValue(), 'DVD');
+        await assertFeedbackCleared(page);
+        assert.equal(state.applyChecks, 0, 'manual return does not authorize or apply a transfer');
+        await localOnly(page, state, oldHref);
+      });
+    }
+
+    await t.test('non-focusing entry activation returns neutrally and never refocuses a text input after transfer', async t => {
       const { page, state } = await setup(t, 420, { height: 912, isMobile: true, add: true, inputMethod: 'neutral-input' });
+      await watchReturnFocus(page);
       await page.keyboard.press('Escape');
       assert.equal(await page.evaluate(() => mediaAdviceController.dialog.open), false);
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'purchase_url', 'manual close retains the original invoker');
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'manual close leaves neutral document focus instead of opening the keyboard');
+      await assertNoEntryOrHeadingReturnFocus(page);
       await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
       await choose(page).waitFor();
       await pauseClock(page); await watchLateSaveFocus(page);
@@ -1098,19 +1146,20 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
       assert.equal(await page.evaluate(() => scrollY), settledY);
       assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), false);
+      await assertNoEntryOrHeadingReturnFocus(page);
       await localOnly(page, state); assert.equal(state.applyChecks, 1);
     });
 
-    for (const kind of ['add', 'edit']) for (const method of ['touch', 'keyboard']) for (const motion of ['no-preference', 'reduce']) {
-      await t.test(`native input transfer focuses the form action and leaves a neutral catalogue entry / ${kind} / ${method} / ${motion}`, async t => {
-        const width = method === 'touch' ? 420 : 1280;
-        const { page, state } = await setup(t, width, { height: method === 'touch' ? 912 : 900, isMobile: method === 'touch',
+    for (const kind of ['add', 'edit']) for (const width of [375, 420, 1280]) for (const motion of ['no-preference', 'reduce']) {
+      const method = width < 480 ? 'touch' : 'keyboard';
+      await t.test(`native input transfer focuses the form action without transient advice-entry focus / ${kind} / ${width}px / ${method} / ${motion}`, async t => {
+        const { page, state } = await setup(t, width, { height: width === 375 ? 812 : width === 420 ? 912 : 900, isMobile: method === 'touch',
           // HiDPI emulation supplements the default-density controls. This
           // remains a local browser test, not a physical-device verification.
           deviceScaleFactor: 2,
           inputMethod: method, reducedMotion: motion, add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
         assert.equal(await page.evaluate(() => devicePixelRatio), 2);
-        await pauseClock(page); await watchLateSaveFocus(page);
+        await pauseClock(page); await watchLateSaveFocus(page); await watchReturnFocus(page);
         await page.evaluate(() => {
           window.authoredPostTransferInputs = [];
           document.addEventListener('focusin', event => {
@@ -1126,6 +1175,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const settledY = await page.evaluate(() => scrollY);
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'real focus reaches the current Add/Save action');
+        await assertNoEntryOrHeadingReturnFocus(page);
         assert.equal(await page.locator('#submitButton').innerText(), kind === 'add' ? 'Додати' : 'Зберегти зміни');
         const actionFocus = await page.locator('#submitButton').evaluate(button => {
           const style = getComputedStyle(button);
@@ -1138,7 +1188,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
         assert.deepEqual(await page.evaluate(() => authoredPostTransferInputs), [], 'automatic feedback never focuses an input or asks for a mobile keyboard');
         assert.equal(await page.evaluate(() => scrollY), settledY, 'final focus does not add another viewport movement');
-        const entry = page.getByRole('button', { name: 'Поради Миколи', exact: true });
+        const entry = page.getByRole('button', { name: 'поради Миколи', exact: true });
         assert.equal(await entry.count(), 1, 'decorative icon does not change the accessible button name');
         if (method === 'touch') {
           const rect = await entry.boundingBox(); assert.ok(rect);
@@ -1146,81 +1196,76 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         }
         const icon = await entry.evaluate(button => {
           const svg = button.querySelector('svg'), rect = svg?.getBoundingClientRect(), bounds = button.getBoundingClientRect(), style = getComputedStyle(button);
-          const outline = svg?.querySelector('path')?.getBBox();
           const field = document.getElementById('purchase_url').getBoundingClientRect();
-          const label = [...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+          const label = button.querySelector('.media-advice-entry-label');
           const range = document.createRange(); if (label) range.selectNodeContents(label);
           return { active: document.activeElement === button, visibleFocus: button.matches(':focus-visible'), background: style.backgroundColor,
-            outline: style.outlineStyle, textColor: style.color, borderColor: style.borderTopColor,
+            outline: style.outlineStyle, textColor: style.color, borderWidth: style.borderTopWidth,
             fontSize: style.fontSize, fontWeight: style.fontWeight, fontFamily: style.fontFamily,
             actionFontFamily: getComputedStyle(document.getElementById('submitButton')).fontFamily,
-            iconMargin: svg && getComputedStyle(svg).marginRight,
-            iconStroke: svg && getComputedStyle(svg).stroke, starFill: svg && getComputedStyle(svg.querySelector('path[fill]')).fill,
+            gap: style.columnGap, iconFill: svg && getComputedStyle(svg.querySelector('path')).fill,
             cardBackground: getComputedStyle(formPanel).backgroundColor,
             decorative: svg?.getAttribute('aria-hidden'), focusable: svg?.getAttribute('focusable'), width: rect?.width, height: rect?.height,
             layoutWidth: svg?.clientWidth, layoutHeight: svg?.clientHeight,
-            viewWidth: svg?.viewBox.baseVal.width, viewHeight: svg?.viewBox.baseVal.height,
-            cardWidth: outline?.width, cardHeight: outline?.height,
+            viewBox: svg && [svg.viewBox.baseVal.x, svg.viewBox.baseVal.y, svg.viewBox.baseVal.width, svg.viewBox.baseVal.height],
+            paths: svg?.querySelectorAll(':scope > path').length,
+            fillRule: svg?.querySelector('path')?.getAttribute('fill-rule'),
+            rasterOrMask: !!svg?.querySelector('image, foreignObject, mask, filter'),
             drawingFits: !!svg && [...svg.querySelectorAll('path')].every(path => {
               const box = path.getBBox(), view = svg.viewBox.baseVal;
               return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
             }),
             fits: !!rect && rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom,
-            tapHeight: bounds.height, fullWidth: Math.abs(bounds.width - field.width) <= .01 && Math.abs(bounds.left - field.left) <= .01,
+            tapHeight: bounds.height, compact: bounds.width < field.width,
+            rightAligned: Math.abs(bounds.right - field.right) <= .5 && (!label || Math.abs(label.getBoundingClientRect().right - field.right) <= .5),
             labelLines: label ? range.getClientRects().length : 0, overflow: button.scrollWidth > button.clientWidth + 1 };
         });
         assert.deepEqual({ active: icon.active, visibleFocus: icon.visibleFocus, background: icon.background },
-          { active: false, visibleFocus: false, background: 'rgba(214, 178, 94, 0.04)' }, 'the advice entry returns to its ordinary muted background without retained focus');
+          { active: false, visibleFocus: false, background: 'rgba(0, 0, 0, 0)' }, 'the compact advice action returns to its ordinary transparent background without retained focus');
         assert.equal(icon.outline, 'none', 'the entry no longer retains its former focus ring');
         assert.deepEqual({ decorative: icon.decorative, focusable: icon.focusable, width: icon.layoutWidth, height: icon.layoutHeight },
-          { decorative: 'true', focusable: 'false', width: 24, height: 22 }, 'the decorative icon keeps its layout slot');
-        assert.ok(Math.abs(icon.width - icon.layoutWidth * .88 * .94) <= .01 && Math.abs(icon.height - icon.layoutHeight * .88 * .94) <= .01,
-          'only the icon drawing shrinks uniformly by six percent from its previous scale');
-        assert.equal(icon.iconMargin, '6px', 'the icon keeps its existing spacing slot before the label');
-        assert.equal(icon.fontSize, '15px');
+          { decorative: 'true', focusable: 'false', width: 15, height: 13 }, 'the accepted decorative vector keeps its compact layout slot');
+        assert.ok(Math.abs(icon.width - 15) <= .01 && Math.abs(icon.height - 13) <= .01, 'the accepted icon remains unscaled and proportional');
+        assert.equal(icon.gap, '6px', 'the icon keeps its existing spacing before the label');
+        assert.equal(icon.fontSize, '13px');
         assert.equal(icon.fontWeight, '600');
         assert.equal(icon.fontFamily, icon.actionFontFamily, 'the advice entry uses the same font family as the adjacent form action');
-        assert.deepEqual({ width: icon.viewWidth, height: icon.viewHeight }, { width: 26, height: 24 });
-        assert.equal(icon.cardWidth, 20, 'the real catalogue outline is wider inside its viewport');
-        assert.ok(icon.cardHeight < icon.cardWidth, 'the shortened tab keeps a compact, wider card silhouette');
-        assert.equal(icon.drawingFits, true, 'card, shallow tab and star stay inside the SVG viewport');
+        assert.deepEqual(icon.viewBox, [528, 612, 992, 824]);
+        assert.equal(icon.paths, 1, 'the approved supplied icon stays a direct vector path');
+        assert.equal(icon.fillRule, 'evenodd'); assert.equal(icon.rasterOrMask, false, 'the icon is not rasterized or rendered through an offscreen mask');
+        assert.equal(icon.drawingFits, true, 'the supplied vector stays inside the cropped SVG viewport');
         assert.equal(icon.tapHeight, 44, 'the existing touch height is unchanged');
-        assert.ok(icon.fullWidth && icon.labelLines === 1, 'the full-width button and single-line label keep their geometry');
-        assert.ok(icon.fits && !icon.overflow, 'the catalogue icon stays legible inside the actual mobile/desktop button');
+        assert.ok(icon.compact && icon.rightAligned && icon.labelLines === 1, 'the compact single-line action stays aligned to the URL field right edge');
+        assert.ok(icon.fits && !icon.overflow, 'the supplied icon stays inside the actual mobile/desktop button');
         const buttonBackground = compositeColor(icon.background, icon.cardBackground);
-        const border = compositeColor(icon.borderColor, buttonBackground);
-        assert.equal(icon.textColor, 'rgba(214, 178, 94, 0.8)');
-        assert.equal(icon.borderColor, 'rgba(214, 178, 94, 0.5)');
-        assert.equal(icon.iconStroke, icon.textColor, 'the catalogue outline inherits the muted text color');
-        assert.equal(icon.starFill, icon.textColor, 'the unchanged star drawing shares the muted gold');
+        assert.equal(icon.textColor, 'rgb(214, 178, 94)');
+        assert.equal(icon.borderWidth, '0px');
+        assert.equal(icon.iconFill, icon.textColor, 'the supplied vector shares the current text gold');
         const normalContrast = contrastRatio(icon.textColor, buttonBackground);
-        assert.ok(normalContrast >= 4.5, 'secondary-button text retains contrast after both alpha layers');
-        assert.ok(contrastRatio(border, icon.cardBackground) >= 3 && contrastRatio(border, buttonBackground) >= 3,
-          'the muted boundary remains distinguishable from the card and its own background');
+        assert.ok(normalContrast >= 4.5, 'compact-action text retains contrast against the card');
         if (method === 'keyboard') {
           assert.equal(await page.evaluate(() => matchMedia('(hover: hover)').matches), true);
           await entry.hover();
           const hover = await entry.evaluate(button => {
             const style = getComputedStyle(button);
-            return { color: style.color, background: style.backgroundColor, border: style.borderTopColor, height: button.getBoundingClientRect().height };
+            return { color: style.color, background: style.backgroundColor, borderWidth: style.borderTopWidth, height: button.getBoundingClientRect().height };
           });
-          assert.equal(hover.background, 'rgba(214, 178, 94, 0.09)');
-          assert.equal(hover.border, 'rgba(214, 178, 94, 0.55)');
-          assert.equal(hover.color, icon.textColor);
+          assert.equal(hover.background, 'rgba(0, 0, 0, 0)');
+          assert.equal(hover.borderWidth, '0px');
+          assert.equal(hover.color, 'rgb(228, 198, 117)');
           assert.ok(contrastRatio(hover.color, compositeColor(hover.background, icon.cardBackground)) >= 4.5,
             'a real fine-pointer hover preserves contrast against the composited background');
           assert.equal(hover.height, 44, 'hover does not resize the touch target');
           assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'hover does not move the final focus');
           await page.mouse.move(0, 0);
         }
-        console.log('Muted Mykola entry', JSON.stringify({ kind, method, motion, textContrast: Number(normalContrast.toFixed(2)),
-          borderContrast: Number(contrastRatio(border, buttonBackground).toFixed(2)), tapHeight: icon.tapHeight }));
+        console.log('Compact Mykola action', JSON.stringify({ kind, width, method, motion, textContrast: Number(normalContrast.toFixed(2)), tapHeight: icon.tapHeight }));
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         if (method === 'keyboard') {
           await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'cancelEditButton');
           await page.keyboard.press('Shift+Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
         }
-        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/catalogue-focus-${kind}-${method}-${motion}.png` });
+        if (process.env.M4_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.M4_SCREENSHOT_DIR}/compact-action-focus-${kind}-${width}-${method}-${motion}.png` });
         await localOnly(page, state); assert.equal(state.applyChecks, 1);
       });
     }
@@ -1229,7 +1274,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       await t.test(`real touch on another form field retains ownership after transfer / ${kind} / ${motion}`, async t => {
         const { page, state } = await setup(t, 420, { height: 912, isMobile: true, inputMethod: 'touch', reducedMotion: motion,
           add: kind === 'add', medium: kind === 'edit' ? 'DVD' : '', url: kind === 'edit' ? oldHref : '' });
-        await pauseClock(page);
+        await pauseClock(page); await watchReturnFocus(page);
         await activate(page, choose(page), 'touch');
         if (kind === 'edit') { await apply(page).waitFor(); await activate(page, apply(page), 'touch'); }
         await eventually(page, () => !mediaAdviceController.dialog.open || mediaAdviceController.dialog.dataset.mediaAdviceClosing === 'true', 'touch transfer should complete authorization');
@@ -1243,6 +1288,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(await page.evaluate(() => document.activeElement.id), 'added_by', 'the user keeps focus after actual touch input');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0, 'no later automatic Save focus follows user interaction');
         assert.equal(await page.evaluate(() => scrollY), ownedY);
+        await assertNoEntryOrHeadingReturnFocus(page);
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         await localOnly(page, state);
       });
@@ -1275,7 +1321,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const settledY = await page.evaluate(() => scrollY);
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.deepEqual(await page.evaluate(() => authoredNeutralFocusReset),
-          { anchor: 'mediaAdviceEntry', body: true, interacted: false, context: true });
+          { anchor: '', body: true, interacted: false, context: true });
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
         assert.equal(await page.evaluate(() => scrollY), settledY);
@@ -1308,20 +1354,20 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const restored = await page.evaluate(() => {
         const anchor = document.activeElement, feedback = mediaAdviceTransferFeedback, key = JSON.stringify(mediaAdviceContext()), events = [];
         const capture = event => events.push({ type: event.type, targetWindow: event.target === window,
-          target: event.target.id, trusted: event.isTrusted });
+          target: event.target.id, targetBody: event.target === document.body, trusted: event.isTrusted });
         window.addEventListener('blur', capture, { capture: true, once: true });
         document.addEventListener('focusin', capture, { capture: true, once: true });
         // A native focus lifecycle can restore the same return anchor without
         // pointer/key input. This control does not claim Safari emitted it.
         anchor.blur(); anchor.focus({ preventScroll: true });
         window.authoredRestoredFeedback = feedback;
-        return { anchor: anchor.id, sameActive: document.activeElement === anchor, sameContext: key === JSON.stringify(mediaAdviceContext()),
+        return { anchor: anchor.id, bodyAnchor: anchor === document.body, sameActive: document.activeElement === anchor, sameContext: key === JSON.stringify(mediaAdviceContext()),
           interacted: feedback.interacted, scrolling: feedback.scrolling, events };
       });
-      assert.equal(restored.anchor, 'mediaAdviceEntry'); assert.equal(restored.sameActive, true); assert.equal(restored.sameContext, true);
+      assert.equal(restored.anchor, ''); assert.equal(restored.bodyAnchor, true); assert.equal(restored.sameActive, true); assert.equal(restored.sameContext, true);
       assert.deepEqual(restored.events, [
-        { type: 'blur', targetWindow: false, target: 'mediaAdviceEntry', trusted: true },
-        { type: 'focusin', targetWindow: false, target: 'mediaAdviceEntry', trusted: true },
+        { type: 'blur', targetWindow: false, target: '', targetBody: true, trusted: true },
+        { type: 'focusin', targetWindow: false, target: '', targetBody: true, trusted: true },
       ]);
       assert.equal(restored.interacted, false, 'native restoration is not mistaken for new user intent');
       assert.equal(restored.scrolling, true, 'owned reveal remains active after restoration');

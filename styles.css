@@ -4110,19 +4110,38 @@ body.invite-page.app-ready .container {
   }
 }
 /* Media advice owns a separate dialog; never shares social chat containers. */
-.media-advice-entry { color: rgba(214, 178, 94, 0.8); background: rgba(214, 178, 94, 0.04); border: 1px solid rgba(214, 178, 94, 0.5); border-radius: 8px; min-height: 44px; padding: 8px 12px; font-size: 15px; font-weight: 600; }
-/* Reduce the drawing without moving its layout slot or changing the tap area. */
-.media-advice-entry-icon { display: inline-block; width: 24px; height: 22px; margin-right: 6px; vertical-align: -5px; transform: scale(.8272); }
+.media-advice-entry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -12px 0 8px auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d6b25e;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* Crop the supplied SVG's canvas; keep its roughly 14px drawing proportional. */
+.media-advice-entry-icon { display: block; width: 15px; height: 13px; flex: 0 0 15px; }
 .media-advice-entry[hidden] { display: none; }
-.media-advice-entry[hidden][data-reserve-space="true"] { display: block; visibility: hidden; pointer-events: none; }
+.media-advice-entry[hidden][data-reserve-space="true"] { display: flex; visibility: hidden; pointer-events: none; }
 .media-advice-entry:focus-visible { outline: 1.5px solid #d8bf7e; outline-offset: 2px; }
 .media-advice-dialog :focus-visible { outline: 3px solid #d8bf7e; outline-offset: 3px; }
 @media (hover: hover) {
-  .media-advice-entry:hover { background: rgba(214, 178, 94, 0.09); border-color: rgba(214, 178, 94, 0.55); }
+  .media-advice-entry:hover { background: transparent; color: #e4c675; }
 }
 @media (hover: none) {
   /* A latched touch hover must not imitate a selected entry after transfer. */
-  .media-advice-entry:hover { background: rgba(214, 178, 94, 0.04); }
+  .media-advice-entry:hover { background: transparent; color: #d6b25e; }
 }
 .media-advice-dialog { box-sizing: border-box; width: min(680px, calc(100vw - 24px)); max-height: 90dvh; overflow: auto; color: #f4f4f4; background: #181818; border: 1px solid #766440; border-radius: 16px; padding: 0 20px 20px; overscroll-behavior: contain; }
 .media-advice-dialog::backdrop { background: #0009; }

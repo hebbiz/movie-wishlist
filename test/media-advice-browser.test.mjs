@@ -403,7 +403,7 @@ test('real form Mykola dialog: desktop/iPhone X/Air, one automatic discovery, is
     await page.getByRole('button', { name: '← До картки' }).click(); assert.equal(await page.locator('#purchase_url').inputValue(), 'https://manual.example/');
     await page.evaluate(() => mediaAdviceController.refresh());
     assert.equal(await page.evaluate(() => mediaAdviceController.dialog.open), false);
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'mediaAdviceEntry');
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
     await page.locator('#mediaAdviceEntry').click();
     await page.getByRole('button',{name:'Діагностичний звіт',exact:true}).click();
     await page.locator('.media-advice-diagnostics').waitFor();

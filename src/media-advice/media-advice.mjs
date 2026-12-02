@@ -64,11 +64,14 @@ export function linkPreview(current, chosen, { clearMissing = false } = {}) {
 
 // Shared visual classes, private DOM/state. Never call another Mykola controller.
 export function createMediaAdvice({ document: doc, entry, context, readForm, writeForm, capability, preparedEntry = () => false, cachedAvailability = false, discover, validateApply = capability, canApply = () => true, validateDiagnostics, renewContext, onTransfer = () => {}, now = Date.now }) {
+  // Keep native dialog restoration neutral: no form control or heading is
+  // selected on return. BODY stays outside ordinary keyboard navigation.
+  doc.body.tabIndex = -1;
   const dialog = doc.createElement('dialog'); dialog.className = 'media-advice-dialog';
   dialog.setAttribute('aria-label', 'Поради носіїв від Миколи'); doc.body.append(dialog);
   let session = null, generation = 0, controller = null, capabilityGeneration = 0, selectionToken = null, refreshFlight = null, entryCheck = null, diagnosticCheck = null;
   let access = normalizeMediaCapabilities(false), diagnosticRevision = 0;
-  let returnFocus, viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice, applyStatus, applyFlight;
+  let viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice, applyStatus, applyFlight;
   // View freshness only. The server's 30-minute action ledger is NOT extended.
   const freshnessMs = 30 * 60 * 1000;
   const key = c => c && JSON.stringify([c.userId, c.groupId, c.imdbId, c.listId ?? null, c.formSession, c.title ?? null, c.year ?? null]);
@@ -132,10 +135,8 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     dialog.close();
     cancelSelection();
     if (preview) returnToChat();
-    // A touch activation need not focus the entry. Successful transfer must
-    // not restore an earlier text input before the form's final Save focus.
-    const target = transferred ? entry : returnFocus;
-    if (target?.isConnected) target.focus({ preventScroll: true });
+    // Native close returns to the document without selecting a form element.
+    // Successful transfer's existing reveal/accent sequence owns final focus.
     doc.defaultView.scrollTo(0, scrollY);
   }
   function invalidate() {
@@ -572,6 +573,9 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   entry.addEventListener('click', async () => {
     const c = context(), epoch = generation; if (!usable(c)) return invalidate();
     if (entryCheck?.key === key(c)) return;
+    // Native close queues its event. Reopening must revoke the old transfer
+    // now, before its pending authorization/fade can become active again.
+    if (!dialog.open) cancelSelection();
     const opening = { key: key(c) }; entryCheck = opening;
     try {
       const check = ++capabilityGeneration; let ok = false; try { ok = await capability(c); } catch {}
@@ -579,13 +583,14 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
       if (!updateDisplayAccess(ok)) return invalidate();
       entry.hidden = false;
       if (!session || session.key !== key(c)) { generation++; session = { context: { ...c }, key: key(c), used: false, result: null }; dialog.replaceChildren(); }
-      returnFocus = doc.activeElement; scrollY = doc.defaultView.scrollY;
+      scrollY = doc.defaultView.scrollY;
       markStale();
       if (!session.used) void run();
       if (!dialog.open) {
-        // Give native dialog restoration a button anchor even when a touch
-        // click left the previous text input active. Manual return stays saved.
-        entry.focus({ preventScroll: true });
+        // showModal remembers the active element for native close restoration.
+        // Save the neutral document now, so close never flashes entry focus or
+        // revives a touch-origin text input (and the mobile keyboard).
+        doc.body.focus({ preventScroll: true });
         dialog.showModal();
       }
       const top = session.dialogScroll ?? 0, current = session, reportHidden = diagnostics.hidden;
