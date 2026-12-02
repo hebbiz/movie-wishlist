@@ -4,6 +4,35 @@ This file records user-visible and operational changes to Movie Wishlist. The
 v1.3.1 section is derived from the repository diff between `v1.3.0` and the
 reviewed production baseline.
 
+## [1.4.4]
+
+Prepared on **2026-12-02**. The release PR records the exact candidate and its
+checks. Production publication, the annotated tag and GitHub Release follow a
+separate owner-approved release step; this date is not a publication timestamp.
+
+### Changed
+
+- Replace the full-width **«Поради Миколи»** form button with a compact,
+  right-aligned **«поради Миколи»** text action below the URL field. Keep a
+  44 px touch target, muted gold styling and visible Tab/Shift+Tab focus.
+- Use the owner's stylized vector icon as a direct SVG path without a mask or
+  raster image, retaining its proportions and decorative accessibility role.
+- Return from **«← До картки»** or Escape without a focus flash on the advice
+  action, forced heading focus or a page-scroll jump. Direct and confirmed
+  transfers preserve the smooth reveal, changed-field accent, hint and final
+  Add/Save focus unless the user has taken control.
+
+### Boundaries
+
+- Exact selected URLs, replacement review, authorization, stale-result guards,
+  retained-link protection and ordinary Save remain unchanged. Transfer edits
+  only the local form and does not save automatically.
+- Sources, identity rules, access, request budgets, dependencies, database
+  objects and configuration are unchanged. All ten ESM forwarders remain.
+- Owner acceptance on develop is separate from controlled browser tests and
+  does not establish a new production or all-source validation.
+- [Patch scope, evidence and known limits](docs/releases/1.4.4/README.md).
+
 ## [1.4.3]
 
 Prepared on **2026-11-29**. Final candidate checks, the published production

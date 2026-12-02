@@ -1,6 +1,6 @@
 {
   "name": "movie-wishlist",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "dependencies": {
     "@supabase/supabase-js": "^2.50.0",
     "parse5": "8.0.1"

@@ -5,10 +5,12 @@ keeps shared lists for families, friends and communities, preserves the context
 of personal recommendations, and offers a user-scoped Social Advice catalogue
 plus Mykola's guided movie selection flow.
 
-Version **v1.4.3** polishes the **«Поради Миколи»** button with muted gold accents,
-consistent 15 px semibold typography and a slightly smaller catalogue-card icon.
-It preserves the [v1.4.2 transfer flow](docs/releases/1.4.2/README.md), including
-replacement review, feedback and focus. See the [patch scope and validation boundaries](docs/releases/1.4.3/README.md).
+Version **v1.4.4** places a compact **«поради Миколи»** text action below the movie
+form's URL field, with a stylized vector icon and a visible keyboard focus state.
+Returning from advice no longer flashes focus on the action or selects the card
+heading. It preserves the [v1.4.2 transfer flow](docs/releases/1.4.2/README.md),
+including replacement review, the smooth feedback sequence and final Add/Save
+focus unless the user has interacted elsewhere. See the [patch scope and validation boundaries](docs/releases/1.4.4/README.md).
 The streaming advice remains a limited beta introduced through
 [#234](https://github.com/hebbiz/movie-wishlist/pull/234) in v1.4.0. Mykola and
 his other movie-selection/recommendation flows existed before that release.
