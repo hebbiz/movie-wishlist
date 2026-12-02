@@ -184,10 +184,10 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         }), { capture: true });
       });
     }
-    async function assertNoEntryReturnFocus(page) {
+    async function assertNoEntryOrHeadingReturnFocus(page) {
       const events = await page.evaluate(() => authoredReturnFocusEvents);
-      assert.equal(events.filter(event => event.id === 'mediaAdviceEntry').length, 0,
-        `return never focuses the advice entry, including native close restoration: ${JSON.stringify(events)}`);
+      assert.equal(events.filter(event => ['mediaAdviceEntry', 'formTitle'].includes(event.id)).length, 0,
+        `return never focuses the advice entry or card heading, including native close restoration: ${JSON.stringify(events)}`);
     }
     async function highlightedFields(page) { return accents(page).evaluateAll(fields => fields.map(field => field.id).sort()); }
     async function feedbackStructure(page) {
@@ -1101,7 +1101,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
     });
 
     for (const [width, height, method] of [[375, 812, 'touch'], [420, 912, 'touch'], [1280, 900, 'keyboard']]) {
-      for (const motion of ['no-preference', 'reduce']) for (const exit of ['back', 'escape']) await t.test(`manual ${exit} returns to the card heading without transient entry focus or page scroll / ${width}px / ${motion}`, async t => {
+      for (const motion of ['no-preference', 'reduce']) for (const exit of ['back', 'escape']) await t.test(`manual ${exit} returns neutrally without entry or heading focus or page scroll / ${width}px / ${motion}`, async t => {
         const { page, state } = await setup(t, width, { height, isMobile: method === 'touch', inputMethod: method,
           reducedMotion: motion, add: true, medium: 'DVD', url: oldHref });
         await watchReturnFocus(page);
@@ -1110,8 +1110,9 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         else await activate(page, page.getByRole('button', { name: '← До картки', exact: true }), method);
         await eventually(page, () => !mediaAdviceController.dialog.open, 'manual return closes the native dialog');
         await page.waitForTimeout(100);
-        await assertNoEntryReturnFocus(page);
-        assert.equal(await page.evaluate(() => document.activeElement.id), 'formTitle', 'manual return rests on the neutral card heading, without a mobile keyboard');
+        await assertNoEntryOrHeadingReturnFocus(page);
+        assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'manual return leaves neutral document focus without highlighting a control or opening a mobile keyboard');
+        assert.equal(await page.locator('#formTitle').getAttribute('tabindex'), null, 'the card heading does not become an automatic focus target');
         assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), false);
         assert.ok(Math.abs(await page.evaluate(() => scrollY) - beforeY) <= .5, 'manual return preserves the page scroll position');
         assert.equal(await page.locator('#recommended_medium').inputValue(), 'DVD');
@@ -1121,13 +1122,13 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       });
     }
 
-    await t.test('non-focusing entry activation returns to a neutral heading and never refocuses a text input after transfer', async t => {
+    await t.test('non-focusing entry activation returns neutrally and never refocuses a text input after transfer', async t => {
       const { page, state } = await setup(t, 420, { height: 912, isMobile: true, add: true, inputMethod: 'neutral-input' });
       await watchReturnFocus(page);
       await page.keyboard.press('Escape');
       assert.equal(await page.evaluate(() => mediaAdviceController.dialog.open), false);
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'formTitle', 'manual close uses the neutral card heading instead of opening the keyboard');
-      await assertNoEntryReturnFocus(page);
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'manual close leaves neutral document focus instead of opening the keyboard');
+      await assertNoEntryOrHeadingReturnFocus(page);
       await page.locator('#mediaAdviceEntry').evaluate(button => button.click());
       await choose(page).waitFor();
       await pauseClock(page); await watchLateSaveFocus(page);
@@ -1145,7 +1146,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
       assert.equal(await page.evaluate(() => scrollY), settledY);
       assert.equal(await page.locator('#mediaAdviceEntry').evaluate(button => button.matches(':focus-visible')), false);
-      await assertNoEntryReturnFocus(page);
+      await assertNoEntryOrHeadingReturnFocus(page);
       await localOnly(page, state); assert.equal(state.applyChecks, 1);
     });
 
@@ -1174,7 +1175,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const settledY = await page.evaluate(() => scrollY);
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton', 'real focus reaches the current Add/Save action');
-        await assertNoEntryReturnFocus(page);
+        await assertNoEntryOrHeadingReturnFocus(page);
         assert.equal(await page.locator('#submitButton').innerText(), kind === 'add' ? 'Додати' : 'Зберегти зміни');
         const actionFocus = await page.locator('#submitButton').evaluate(button => {
           const style = getComputedStyle(button);
@@ -1287,7 +1288,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         assert.equal(await page.evaluate(() => document.activeElement.id), 'added_by', 'the user keeps focus after actual touch input');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 0, 'no later automatic Save focus follows user interaction');
         assert.equal(await page.evaluate(() => scrollY), ownedY);
-        await assertNoEntryReturnFocus(page);
+        await assertNoEntryOrHeadingReturnFocus(page);
         assert.equal(await announcement(page).textContent(), await page.locator('#mediaAdviceTransferStatus').textContent());
         await localOnly(page, state);
       });
@@ -1320,7 +1321,7 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
         const settledY = await page.evaluate(() => scrollY);
         await page.clock.fastForward(motion === 'reduce' ? 700 : 2400);
         assert.deepEqual(await page.evaluate(() => authoredNeutralFocusReset),
-          { anchor: 'formTitle', body: true, interacted: false, context: true });
+          { anchor: '', body: true, interacted: false, context: true });
         assert.equal(await page.evaluate(() => document.activeElement.id), 'submitButton');
         assert.equal(await page.evaluate(() => authoredLateSaveFocusCalls), 1);
         assert.equal(await page.evaluate(() => scrollY), settledY);
@@ -1353,20 +1354,20 @@ test('transfer UX in the real local form: fast path, replacement, retained URL a
       const restored = await page.evaluate(() => {
         const anchor = document.activeElement, feedback = mediaAdviceTransferFeedback, key = JSON.stringify(mediaAdviceContext()), events = [];
         const capture = event => events.push({ type: event.type, targetWindow: event.target === window,
-          target: event.target.id, trusted: event.isTrusted });
+          target: event.target.id, targetBody: event.target === document.body, trusted: event.isTrusted });
         window.addEventListener('blur', capture, { capture: true, once: true });
         document.addEventListener('focusin', capture, { capture: true, once: true });
         // A native focus lifecycle can restore the same return anchor without
         // pointer/key input. This control does not claim Safari emitted it.
         anchor.blur(); anchor.focus({ preventScroll: true });
         window.authoredRestoredFeedback = feedback;
-        return { anchor: anchor.id, sameActive: document.activeElement === anchor, sameContext: key === JSON.stringify(mediaAdviceContext()),
+        return { anchor: anchor.id, bodyAnchor: anchor === document.body, sameActive: document.activeElement === anchor, sameContext: key === JSON.stringify(mediaAdviceContext()),
           interacted: feedback.interacted, scrolling: feedback.scrolling, events };
       });
-      assert.equal(restored.anchor, 'formTitle'); assert.equal(restored.sameActive, true); assert.equal(restored.sameContext, true);
+      assert.equal(restored.anchor, ''); assert.equal(restored.bodyAnchor, true); assert.equal(restored.sameActive, true); assert.equal(restored.sameContext, true);
       assert.deepEqual(restored.events, [
-        { type: 'blur', targetWindow: false, target: 'formTitle', trusted: true },
-        { type: 'focusin', targetWindow: false, target: 'formTitle', trusted: true },
+        { type: 'blur', targetWindow: false, target: '', targetBody: true, trusted: true },
+        { type: 'focusin', targetWindow: false, target: '', targetBody: true, trusted: true },
       ]);
       assert.equal(restored.interacted, false, 'native restoration is not mistaken for new user intent');
       assert.equal(restored.scrolling, true, 'owned reveal remains active after restoration');

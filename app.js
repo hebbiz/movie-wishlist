@@ -633,7 +633,7 @@ import("./src/media-advice/media-advice.mjs").then(({ createMediaAdvice }) => {
   entry.disabled = false;
   entry.removeAttribute('aria-busy');
   mediaAdviceController = createMediaAdvice({
-    document, entry: document.getElementById("mediaAdviceEntry"), returnTarget: formTitle, context: mediaAdviceContext,
+    document, entry: document.getElementById("mediaAdviceEntry"), context: mediaAdviceContext,
     readForm: () => ({ recommended_medium: document.getElementById("recommended_medium").value, purchase_url: document.getElementById("purchase_url").value }),
     writeForm: fields => { for (const [key, value] of Object.entries(fields)) document.getElementById(key).value = value; },
     onTransfer: showMediaAdviceTransferStatus,
