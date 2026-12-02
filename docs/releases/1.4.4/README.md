@@ -27,6 +27,10 @@ and transfer flow; it does not introduce Mykola, new sources or new search rules
   reveal, changed-field accent and reminder remain. The current **«Додати»** or
   **«Зберегти зміни»** action receives final focus unless the user has interacted
   elsewhere; reduced motion and cancellation/context guards remain supported.
+- **Safe immediate reopening.** Reopening a natively closed dialog cancels its
+  prior transfer synchronously, before the new access check. A delayed close
+  event cannot let the previous authorization/fade apply stale values later.
+  A new explicit choice still works from the cached result without discovery.
 
 Transfer still changes only the permitted local form fields and preserves the
 exact selected URL. It never performs Save automatically, writes to Supabase or
@@ -40,18 +44,24 @@ All ten ESM compatibility forwarders remain.
 
 ## Candidate and evidence
 
-The functional scope after the v1.4.3 production baseline
+The owner-accepted UI scope after the v1.4.3 production baseline
 [`1bf4ea3`](https://github.com/hebbiz/movie-wishlist/commit/1bf4ea3d1c46db65728c0a8489623ac70054e84f)
-is four commits:
+comprises these four commits:
 
 - [`fc28984`](https://github.com/hebbiz/movie-wishlist/commit/fc289848368d4ba7b1c6efa0ec0c6a616129a5d5): compact inline action and supplied artwork.
 - [`0e0d62a`](https://github.com/hebbiz/movie-wishlist/commit/0e0d62a82d51eb05683ac45563f7a0bca230a8eb): direct SVG rendering without a mask.
 - [`fcd00c1`](https://github.com/hebbiz/movie-wishlist/commit/fcd00c19cbf7be8ca9a1601849f8c66e4edbc7aa): prevent native return-focus flash on the advice action.
 - [`5338830`](https://github.com/hebbiz/movie-wishlist/commit/5338830af26227128d3497580bbc5b46dfbeda73): final neutral return without visible heading focus.
 
+A fresh release-candidate check subsequently exposed a native-close/immediate-
+reopen race in that accepted source. The owner separately approved the narrow
+synchronous-cancellation fix and a deterministic regression test. The release
+PR identifies this extra fix commit separately from the four accepted UI commits
+and retains the original failed check alongside the final candidate results.
+
 The owner accepted the final appearance and reported both return flows working
-on develop. Development checks after the final functional head recorded **230
-passing checks**. These are historical results, not fresh validation of the
+on develop at `5338830`. Development checks at that accepted UI head recorded
+**230 passing checks**. These are historical results, not fresh validation of the
 version/documentation candidate. The release PR must record the exact candidate
 commands, results, skips, Preview and any subsequent production evidence.
 

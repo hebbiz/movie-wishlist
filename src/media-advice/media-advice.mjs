@@ -573,6 +573,9 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
   entry.addEventListener('click', async () => {
     const c = context(), epoch = generation; if (!usable(c)) return invalidate();
     if (entryCheck?.key === key(c)) return;
+    // Native close queues its event. Reopening must revoke the old transfer
+    // now, before its pending authorization/fade can become active again.
+    if (!dialog.open) cancelSelection();
     const opening = { key: key(c) }; entryCheck = opening;
     try {
       const check = ++capabilityGeneration; let ok = false; try { ok = await capability(c); } catch {}

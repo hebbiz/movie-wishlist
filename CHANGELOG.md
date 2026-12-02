@@ -24,7 +24,7 @@ separate owner-approved release step; this date is not a publication timestamp.
 
 ### Boundaries
 
-- Exact selected URLs, replacement review, authorization, stale-result guards,
+- Exact selected URLs, replacement review, authorization, stale-result review,
   retained-link protection and ordinary Save remain unchanged. Transfer edits
   only the local form and does not save automatically.
 - Sources, identity rules, access, request budgets, dependencies, database
@@ -32,6 +32,13 @@ separate owner-approved release step; this date is not a publication timestamp.
 - Owner acceptance on develop is separate from controlled browser tests and
   does not establish a new production or all-source validation.
 - [Patch scope, evidence and known limits](docs/releases/1.4.4/README.md).
+
+### Fixed
+
+- Cancel an old pending transfer before reopening a natively closed advice
+  dialog. Delayed close-event handling can no longer let its authorization or
+  fade apply stale values after the dialog has reopened. This narrow addition
+  was approved separately after release-candidate testing exposed the race.
 
 ## [1.4.3]
 
