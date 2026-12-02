@@ -63,12 +63,15 @@ export function linkPreview(current, chosen, { clearMissing = false } = {}) {
 }
 
 // Shared visual classes, private DOM/state. Never call another Mykola controller.
-export function createMediaAdvice({ document: doc, entry, context, readForm, writeForm, capability, preparedEntry = () => false, cachedAvailability = false, discover, validateApply = capability, canApply = () => true, validateDiagnostics, renewContext, onTransfer = () => {}, now = Date.now }) {
+export function createMediaAdvice({ document: doc, entry, returnTarget = doc.body, context, readForm, writeForm, capability, preparedEntry = () => false, cachedAvailability = false, discover, validateApply = capability, canApply = () => true, validateDiagnostics, renewContext, onTransfer = () => {}, now = Date.now }) {
+  // Hosts supply a stable, non-input form anchor outside the dialog. Standalone
+  // hosts can use BODY without adding it to ordinary keyboard navigation.
+  if (returnTarget === doc.body) returnTarget.tabIndex = -1;
   const dialog = doc.createElement('dialog'); dialog.className = 'media-advice-dialog';
   dialog.setAttribute('aria-label', 'Поради носіїв від Миколи'); doc.body.append(dialog);
   let session = null, generation = 0, controller = null, capabilityGeneration = 0, selectionToken = null, refreshFlight = null, entryCheck = null, diagnosticCheck = null;
   let access = normalizeMediaCapabilities(false), diagnosticRevision = 0;
-  let returnFocus, viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice, applyStatus, applyFlight;
+  let viewReturnFocus, scrollY = 0, freshnessTimer, chat, preview, diagnostics, notice, staleNotice, applyStatus, applyFlight;
   // View freshness only. The server's 30-minute action ledger is NOT extended.
   const freshnessMs = 30 * 60 * 1000;
   const key = c => c && JSON.stringify([c.userId, c.groupId, c.imdbId, c.listId ?? null, c.formSession, c.title ?? null, c.year ?? null]);
@@ -132,10 +135,9 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
     dialog.close();
     cancelSelection();
     if (preview) returnToChat();
-    // A touch activation need not focus the entry. Successful transfer must
-    // not restore an earlier text input before the form's final Save focus.
-    const target = transferred ? entry : returnFocus;
-    if (target?.isConnected) target.focus({ preventScroll: true });
+    // Native close restores the same neutral anchor saved before showModal.
+    // Never revisit the entry or a text input on the way to the form's Save.
+    if (returnTarget.isConnected) returnTarget.focus({ preventScroll: true });
     doc.defaultView.scrollTo(0, scrollY);
   }
   function invalidate() {
@@ -579,13 +581,14 @@ export function createMediaAdvice({ document: doc, entry, context, readForm, wri
       if (!updateDisplayAccess(ok)) return invalidate();
       entry.hidden = false;
       if (!session || session.key !== key(c)) { generation++; session = { context: { ...c }, key: key(c), used: false, result: null }; dialog.replaceChildren(); }
-      returnFocus = doc.activeElement; scrollY = doc.defaultView.scrollY;
+      scrollY = doc.defaultView.scrollY;
       markStale();
       if (!session.used) void run();
       if (!dialog.open) {
-        // Give native dialog restoration a button anchor even when a touch
-        // click left the previous text input active. Manual return stays saved.
-        entry.focus({ preventScroll: true });
+        // showModal remembers the active element for native close restoration.
+        // Save a neutral form anchor now, so close never flashes entry focus or
+        // revives a touch-origin text input (and the mobile keyboard).
+        returnTarget.focus({ preventScroll: true });
         dialog.showModal();
       }
       const top = session.dialogScroll ?? 0, current = session, reportHidden = diagnostics.hidden;
