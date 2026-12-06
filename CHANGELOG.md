@@ -4,6 +4,41 @@ This file records user-visible and operational changes to Movie Wishlist. The
 v1.3.1 section is derived from the repository diff between `v1.3.0` and the
 reviewed production baseline.
 
+## [1.4.5]
+
+Prepared on **2026-12-06**. The release PR records the exact candidate and checks.
+This preparation date is not a publication timestamp; promotion, the annotated
+tag and GitHub Release require a separate owner-approved release step.
+
+### Fixed
+
+- Confirm an alternative localized Kinobaza film heading through a matching
+  trusted IMDb/TMDb ID from its own unambiguous `Movie.sameAs`, the exact original
+  title and primary year. Conflicting IDs, unowned IDs, malformed or ambiguous
+  metadata and proven person conflicts remain blocked. Insufficient evidence
+  retains the existing director-proof/unresolved path; no film-specific rule
+  or director-name exception is added.
+- Recognize the explicit **«режисерка»** role in the existing scoped person
+  profile paragraph. The role and a matching native alias do not independently
+  prove the person's identity; person-ID/birthday checks remain separate.
+- Preserve the distinct confirmation reason and skipped director gates in
+  protected diagnostics. A confirmed card can supply its own language blocks
+  without merging evidence from rejected cards or unrelated offers.
+
+### Evidence and boundaries
+
+- The owner confirmed The Jane Austen Book Club on develop: Kinobaza card
+  confirmation and reported Ukrainian subtitles for Apple TV and Netflix.
+  The Lego Movie 2, The Fate of the Furious and Kong: Skull Island had comparable
+  results in the owner's smoke checks. This is limited manual evidence, not
+  full regression coverage or independent verification of platform tracks.
+- Exact selected URLs, grouping/ranking, access, request budgets, no automatic
+  retry and local-only transfer/ordinary Save are unchanged. Dependencies,
+  database objects, configuration, form design and all ten ESM forwarders remain.
+- Availability and languages remain source claims. Existing recovery and
+  operational limitations are retained in the
+  [patch scope, evidence and known limits](docs/releases/1.4.5/README.md).
+
 ## [1.4.4]
 
 Prepared on **2026-12-02**. The release PR records the exact candidate and its
