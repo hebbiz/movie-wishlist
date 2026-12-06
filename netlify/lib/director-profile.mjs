@@ -182,7 +182,9 @@ export async function inspectDirectorProfile(html, sourceURL, sourceAlias) {
     const birthday = birthdays.length ? birthDate(nodeText(birthdays[0])) : null;
     if (birthdays.length && !birthday) return fail('profile-birthday-invalid', diagnostics);
     const roleText = nodeText(roles[0]).slice('Ролі:'.length);
-    const director = /(?:^|,)\s*режисер(?:\s|★|$)/iu.test(roleText);
+    // Recognize the explicit gendered role, bounded by the same comma list;
+    // related occupations and director mentions elsewhere supply no evidence.
+    const director = /(?:^|,)\s*режисер(?:ка)?(?=\s|★|,|$)/iu.test(roleText);
     if (!director) return fail('profile-director-role-unestablished', diagnostics);
     if (errors.length >= 100) return fail('profile-html-error-limit', diagnostics);
     const preambleErrors = stylePreambleErrors(html, errors, header);

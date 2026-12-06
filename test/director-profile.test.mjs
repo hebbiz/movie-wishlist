@@ -47,6 +47,87 @@ test('own native/Latin names, full date and explicit director role form a person
   }
 });
 
+test('scoped masculine and feminine director roles recognize bare, rated and comma-separated list positions', async () => {
+  for (const roles of [
+    'режисер', 'режисерка', 'РЕЖИСЕРКА',
+    'режисерка ★6.69 (2)', 'режисерка ★ 6.69 (2)',
+    'режисер, сценарист', 'режисерка, сценаристка',
+    'сценаристка, режисерка, продюсерка', 'сценаристка,режисерка',
+    'сценаристка ★ 7.77 (13), актриса (7), продюсерка (5), режисерка ★ 6.69 (2)',
+  ]) {
+    const { inspected, result } = await run({ roles });
+    assert.equal(inspected.status, 'ok', roles); assert.equal(inspected.director, true, roles);
+    assert.equal(result.status, 'confirmed', roles); assert.equal(result.basis, 'exact-name-birthdate-role', roles);
+  }
+});
+
+test('separate linked role labels remain scoped to the same unambiguous profile paragraph', async () => {
+  for (const markup of [
+    '<a href="/authors">режисерка</a>, <a href="/authors">сценаристка</a>',
+    '<a href="/authors">сценаристка</a> ★ 7.77 (13), <a href="/authors">режисерка</a> ★ 6.69 (2)',
+    '<a href="/authors">режисер</a>,<a href="/authors">сценарист</a>',
+  ]) {
+    const source = profile({ roles: 'AUTHORED_ROLE_LIST' }).replace('<a href="/authors">AUTHORED_ROLE_LIST</a>', markup);
+    const inspected = await inspectDirectorProfile(source, URL, ALIAS);
+    assert.equal(inspected.status, 'ok', markup);
+    assert.equal(compareDirectorProfile(inspected, person()).status, 'confirmed', markup);
+  }
+});
+
+test('director role spelling does not admit related jobs, near words, negation or unestablished list delimiters', async () => {
+  for (const roles of [
+    'актор, продюсер', 'актриса, сценаристка',
+    'помічник режисера', 'помічниця режисерки', 'асистентка режисерки',
+    'співрежисерка', 'не режисерка', 'режисерки', 'режисерками',
+    'режисерство', 'режисерка-постановниця', 'режисер(ка)',
+    'сценаристка; режисерка', 'режисерка;',
+  ]) {
+    const { inspected, result } = await run({ roles });
+    assert.equal(inspected.reason, 'profile-director-role-unestablished', roles);
+    assert.equal(result.status, 'unresolved', roles); assert.equal(result.aliases, undefined, roles);
+  }
+});
+
+test('feminine director mentions outside the owned direct role paragraph cannot establish a role', async () => {
+  for (const extraBody of [
+    '<p>Ролі: режисерка</p>',
+    '<section><h2>Фільмографія</h2><p>Ролі: режисерка</p></section>',
+    '<aside><div class="col-8"><h1 class="h2">Інша людина</h1><h2 class="h3 text-muted">Other Person</h2><p>Ролі: режисерка</p></div></aside>',
+  ]) {
+    const { inspected, result } = await run({ roles: 'актриса', extraBody });
+    assert.equal(inspected.reason, 'profile-director-role-unestablished');
+    assert.equal(result.status, 'unresolved');
+  }
+  const nested = profile({ roles: 'режисерка' }).replace('<p>Ролі: <a href="/authors">режисерка</a></p>',
+    '<div><p>Ролі: режисерка</p></div>');
+  assert.equal((await inspectDirectorProfile(nested, URL, ALIAS)).reason, 'profile-facts-ambiguous');
+  const duplicate = await run({ roles: 'режисерка', extraHeader: '<p>Ролі: актриса</p>' });
+  assert.equal(duplicate.inspected.reason, 'profile-facts-ambiguous');
+  const attributeOnly = await run({ roles: '<span title="режисерка">актриса</span>' });
+  assert.equal(attributeOnly.inspected.reason, 'profile-director-role-unestablished');
+});
+
+test('a feminine director role keeps the same independent person proof and conflict priorities', async () => {
+  for (const [options, personData, reason] of [
+    [{ birthday: null }, undefined, 'director-person-evidence-insufficient'],
+    [{ latin: 'Different Authored Name' }, undefined, 'director-person-evidence-insufficient'],
+    [{}, { birthday: null }, 'director-person-evidence-insufficient'],
+    [{ birthday: null, json: owned({ url: 'https://kinobazaua.com/persons/other-person' }) }, undefined, 'director-person-evidence-insufficient'],
+    [{ native: 'Інша людина' }, undefined, 'profile-source-alias-conflict'],
+    [{ birthday: '26 травня 1967' }, undefined, 'director-person-birthday-conflict'],
+    [{ json: owned({ birthDate: '1967-05-26' }) }, undefined, 'profile-birthday-conflict'],
+    [{ json: owned({ sameAs: ['https://www.imdb.com/name/nm9000002/'] }) }, undefined, 'director-person-id-conflict'],
+    [{ json: owned({ sameAs: ['https://www.imdb.com/name/nm9000001/', 'https://www.themoviedb.org/person/900002'] }) }, undefined, 'director-person-id-conflict'],
+    [{ json: owned({ sameAs: ['https://www.imdb.com/title/tt9000001/'] }) }, undefined, 'profile-person-id-shape-invalid'],
+  ]) {
+    const { result } = await run({ roles: 'режисерка', ...options }, personData);
+    assert.equal(result.status, 'unresolved'); assert.equal(result.reason, reason);
+    assert.equal(result.aliases, undefined);
+  }
+  const shared = await run({ roles: 'режисерка', birthday: null, json: owned() }, { birthday: null });
+  assert.equal(shared.result.status, 'confirmed'); assert.equal(shared.result.basis, 'shared-person-id');
+});
+
 test('filmography headings and body-wide IDs do not become header names or owned person evidence', async () => {
   const { inspected, result } = await run({ extraBody: '<section><h2>Other Person</h2><p>Дата народження: 6 травня 1961</p><a href="https://www.imdb.com/name/nm9999999/">IMDb</a><a href="https://www.themoviedb.org/person/999999">TMDb</a></section>', json: { '@type': 'BreadcrumbList', itemListElement: [] } });
   assert.equal(inspected.status, 'ok'); assert.deepEqual(inspected.stableIds, []);

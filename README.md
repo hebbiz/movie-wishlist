@@ -5,12 +5,17 @@ keeps shared lists for families, friends and communities, preserves the context
 of personal recommendations, and offers a user-scoped Social Advice catalogue
 plus Mykola's guided movie selection flow.
 
-Version **v1.4.4** places a compact **«поради Миколи»** text action below the movie
-form's URL field, with a stylized vector icon and a visible keyboard focus state.
-Returning from advice no longer flashes focus on the action or selects the card
-heading. It preserves the [v1.4.2 transfer flow](docs/releases/1.4.2/README.md),
-including replacement review, the smooth feedback sequence and final Add/Save
-focus unless the user has interacted elsewhere. See the [patch scope and validation boundaries](docs/releases/1.4.4/README.md).
+Version **v1.4.5** improves Kinobaza film confirmation when a localized title
+differs: an owned `Movie.sameAs` film ID, the exact trusted original title and
+primary year can confirm the card without additional director proof, while
+conflicts and ambiguous metadata remain blocked. The profile parser also
+recognizes the explicit role **«режисерка»** without treating a name match as
+person identity. See the [patch scope and validation boundaries](docs/releases/1.4.5/README.md).
+
+The movie form retains the [v1.4.4 compact action and neutral return](docs/releases/1.4.4/README.md)
+and the [v1.4.2 transfer flow](docs/releases/1.4.2/README.md): exact-link selection,
+replacement review, smooth feedback and final Add/Save focus unless the user has
+interacted elsewhere. The patch changes no form design or Save behavior.
 The streaming advice remains a limited beta introduced through
 [#234](https://github.com/hebbiz/movie-wishlist/pull/234) in v1.4.0. Mykola and
 his other movie-selection/recommendation flows existed before that release.
@@ -340,6 +345,7 @@ develop work, the release PR and rollback safeguards.
 ## Documentation
 
 - [Changelog](CHANGELOG.md)
+- [v1.4.5 release notes and validation boundaries](docs/releases/1.4.5/README.md)
 - [v1.4.2 release notes and validation boundaries](docs/releases/1.4.2/README.md)
 - [v1.4.1 release preparation](docs/releases/1.4.1/README.md)
 - [v1.4.0 release notes](docs/releases/1.4.0/README.md)

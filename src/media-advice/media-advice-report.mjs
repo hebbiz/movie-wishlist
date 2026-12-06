@@ -19,6 +19,7 @@ const count = n => Number.isSafeInteger(n) && n >= 0 && n < 10000 ? n : 'unknown
 knownReasons.add('source-year-conflict-ukrainian-g-title');
 knownReasons.add('source-year-conflict-unknown-translation');
 knownReasons.add('explicit-original-year-director-translation-match');
+knownReasons.add('explicit-owned-id-original-year-translation-match');
 knownReasons.add('director-known-person-conflict');
 for (const reason of ['semantic-context-unsupported','semantic-mixed-type','semantic-own-id-conflict','semantic-name-source-conflict','semantic-owned-movie-ambiguous',
   'semantic-sameas-shape','semantic-movie-id-shape','semantic-multiple-ids','semantic-json-duplicate-key']) knownReasons.add(reason);
