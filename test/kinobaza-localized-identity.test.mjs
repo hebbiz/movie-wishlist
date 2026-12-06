@@ -79,7 +79,7 @@ for(const [name,stable]of[
   assert.equal(result.diagnostics.failedGate,'stable-id-conflict');withheld(await read(html));
 });
 
-test('matching stable film IDs do not bypass director proof on the unknown-translation route',()=>{
+test('labelled film IDs alone retain director proof on the unknown-translation route',()=>{
   const result=inspect(source({director:'Unknown authored name',stable:row('IMDb',film.imdbId)}));
   assert.equal(result.status,'unresolved');assert.equal(result.reason,'director-alias-unestablished');
   assert.equal(result.diagnostics.comparisons.stableIdMatch,true);

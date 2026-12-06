@@ -1,5 +1,58 @@
 # M4 — Mykola media advice
 
+## Alternate localized titles and scoped director roles — 2026-12-06
+
+The [Kinobaza card gate](../netlify/lib/kinobaza-card.mjs) now has a distinct
+`owned-id-original-year-translation` route for an otherwise admitted alternative
+Cyrillic heading. It requires one unambiguous, owned `Movie.sameAs` record with
+a matching trusted IMDb or TMDb film ID, the exact trusted original title in the
+single bounded H2, and the primary film year in H1. Canonical/ID conflicts,
+malformed IDs, competing metadata and ambiguous director fields still refuse
+the card before this route can succeed. A remembered, proven linked-person
+ID/birthday conflict also vetoes it. Labelled IDs alone, incomplete optional
+JSON, missing IDs, other years and Roman/glyph bridges keep their existing
+director-proof requirements. No film, URL or director-name exception was added.
+
+The new reason is `explicit-owned-id-original-year-translation-match`.
+Diagnostics retain `headingAliasMatch: false` and mark director gates as
+`not-evaluated`; film identity does not fabricate a person-alias proof. Only a
+matched card can pass its own blocks to the unchanged language/link projection.
+
+Separately, the [person-profile parser](../netlify/lib/director-profile.mjs)
+recognizes both exact role tokens `режисер` and `режисерка` in the existing
+unique, scoped `Ролі:` paragraph. Native alias agreement only connects the
+card pointer to its profile; it does not prove the person's identity. Shared
+person IDs or exact Latin-name/full-birthday evidence and all conflict gates
+remain required by the existing verifier.
+
+### Current source observation and limits
+
+Two bounded, explicit Kinobaza GETs were made, without retries or redirects:
+the [film card](https://kinobazaua.com/titles/the-jane-austen-book-club) at
+**2026-12-06 10:56:18 UTC**, then its linked
+[director profile](https://kinobazaua.com/persons/robin-swicord) at
+**10:56:35 UTC**. On the same saved bytes, the previous card parser returned
+`director-alias-unestablished`; the profile stopped at
+`profile-director-role-unestablished` despite a matching native pointer alias.
+The scoped role list actually contains `режисерка`.
+
+Offline replay after this change confirms the card through owned ID, original
+title and 2007 year without a profile-verification call. Two localization
+blocks project to Apple TV / iTunes and Netflix with reported Ukrainian
+subtitles `+`; the profile itself now yields scoped evidence. This is current
+source evidence, **not** the unavailable raw response of the owner's historical
+run or proof of platform tracks/entitlement. Film ID/original/year were supplied
+by the owner; the English director alias was controlled input, not a new TMDb
+person response. No TMDb, MOTN, Tavily, Apple or Netflix request, authenticated
+full discovery, Save or database operation was performed for this observation.
+
+Authored regressions live in [owned Movie identity tests](../test/kinobaza-movie-sameas.test.mjs),
+[director-group tests](../test/kinobaza-movie-director-group.test.mjs),
+[person-profile tests](../test/director-profile.test.mjs) and
+[safe report tests](../test/media-advice-report.test.mjs). They cover rejected
+cards withholding language blocks and exact selected URL preview/transfer;
+they are separate from the two current-source observations above.
+
 ## Current status and operation boundary — 2026-11-10
 
 This is the current entry point for the streaming-beta runbook. The checked

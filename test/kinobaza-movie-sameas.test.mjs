@@ -6,6 +6,10 @@ import { movieSameAsEvidence, parseMovieSameAsID, parseBoundedMovieJSON } from '
 import { assistedIdentity, fetchAssistedKinobaza } from '../netlify/lib/kinobaza-card.mjs';
 import { CARD, markup } from './assisted-kinobaza.fixture.mjs';
 import { safeIdentityDiagnostic } from '../shared/media-advice/media-advice-diagnostics.mjs';
+import { composeDiscovery } from '../netlify/lib/media-discovery-compose.mjs';
+import { presentMediaGroups } from '../src/media-advice/media-advice-presentation.mjs';
+import { linkChoicesFor, makePreview, applyPreview } from '../src/media-advice/media-advice.mjs';
+import { paragraphBlock, netflixCatalogueBlock } from './kinobaza-localization.fixture.mjs';
 
 const film = { identityTitle: 'Вигаданий фільм', originalTitle: 'Authored original', year: 2001,
   imdbId: 'tt999900001', tmdbId: 999900001, directorCount: 1, directorAliases: ['Authored director'],
@@ -148,14 +152,158 @@ test('sameAs does not bypass explicit title/original, sequel or canonical confli
   assert.equal(inspect(movie(), { url: CARD + '-other' }).reason, 'source-canonical-conflict');
 });
 
-test('Roman, Ukrainian г/ґ and unknown translations preserve exact year and director requirements', () => {
+test('Roman and Ukrainian г/ґ bridges preserve exact year and director requirements', () => {
   for (const [expected, heading, original] of [
-    ['Гладіатор II', 'Гладіатор ІІ', 'Gladiator II'], ['Конг', 'Конґ', 'Kong'], ['Відомий переклад', 'Інший переклад', 'Authored original'],
+    ['Гладіатор II', 'Гладіатор ІІ', 'Gladiator II'], ['Конг', 'Конґ', 'Kong'],
   ]) {
     const selected = { ...film, identityTitle: expected, originalTitle: original, titleAliases: [expected, original] };
     assert.equal(inspect(movie({ name: heading }), { title: heading, original }, selected).reason, 'director-alias-unestablished');
     assert.equal(inspect(movie({ name: heading }), { title: heading, original, director: 'Authored director' }, selected).status, 'matched');
     assert.notEqual(inspect(movie({ name: heading }), { title: heading, original, year: 2002, director: 'Authored director' }, selected).status, 'matched');
+  }
+});
+
+const alternateHeading = 'Інший переклад';
+const alternateReason = 'explicit-owned-id-original-year-translation-match';
+const alternateStrategy = 'owned-id-original-year-translation';
+const alternateSource = (data = movie({ name: alternateHeading }), options = {}) => source(data, { title: alternateHeading, ...options });
+const alternateIdentity = (html = alternateSource(), selected = film, options = {}) =>
+  assistedIdentity(nodes(html), selected, CARD, { directorAliasLookup: noCrosswalk, ...options });
+const assertAlternate = result => {
+  assert.equal(result.status, 'matched'); assert.equal(result.reason, alternateReason);
+  assert.equal(result.diagnostics.strategy, alternateStrategy);
+  assert.equal(result.diagnostics.comparisons.headingAliasMatch, false);
+  assert.equal(result.diagnostics.comparisons.originalAliasMatch, true);
+  assert.equal(result.diagnostics.comparisons.yearEqual, true);
+  assert.equal(result.diagnostics.comparisons.stableIdMatch, true);
+  assert.equal(result.diagnostics.comparisons.stableIdConflict, false);
+  assert.equal(result.diagnostics.movieSameAs.status, 'available');
+  assert.equal(result.diagnostics.gates['heading-alias'], 'not-evaluated');
+  for (const gate of ['director-presence', 'director-scope', 'director-alias']) assert.equal(result.diagnostics.gates[gate], 'not-evaluated');
+  assert.equal(result.directorAliasEvidence, undefined, 'film proof does not fabricate a person alias proof');
+  const sanitized = safeIdentityDiagnostic(result.diagnostics);
+  assert.equal(sanitized.strategy, alternateStrategy, 'the content-free diagnostic allowlist preserves the distinct route');
+  assert.doesNotMatch(JSON.stringify(sanitized), /https?:|tt999900001|999900001|Вигаданий|Інший переклад|Authored original/);
+};
+
+for (const [namespace, sameAs] of [
+  ['IMDb', ['https://www.imdb.com/title/' + film.imdbId + '/']],
+  ['TMDb', ['https://www.themoviedb.org/movie/' + film.tmdbId]],
+  ['both', movie().sameAs],
+]) for (const director of ['Unknown authored spelling', '']) test(`owned ${namespace} plus exact original/year confirms an alternate Cyrillic heading without director spelling: ${director || 'missing'}`, () => {
+  const result = alternateIdentity(alternateSource(movie({ name: alternateHeading, sameAs }), { director }));
+  assertAlternate(result);
+  assert.equal(result.diagnostics.comparisons.directorAliasMatch, director ? false : null);
+});
+
+test('owned ID/original/year proof permits missing trusted director metadata and a Movie name matching the exact original', () => {
+  assertAlternate(alternateIdentity(alternateSource(movie({ name: film.originalTitle })),
+    { ...film, directorCount: null, directorAliases: [], directorPeople: [] }));
+});
+
+const alternateFailures = [
+  ['conflicting IMDb', { data: movie({ name: alternateHeading, sameAs: ['https://www.imdb.com/title/tt999900002/'] }) }, 'source-stable-id-conflict'],
+  ['matching IMDb with conflicting TMDb', { data: movie({ name: alternateHeading, sameAs: ['https://www.imdb.com/title/' + film.imdbId + '/', 'https://www.themoviedb.org/movie/999900002'] }) }, 'source-stable-id-conflict'],
+  ['two same-system IDs', { data: movie({ name: alternateHeading, sameAs: ['https://www.imdb.com/title/' + film.imdbId + '/', 'https://www.imdb.com/title/tt999900002/'] }) }, 'source-stable-id-conflict'],
+  ['conflicting labelled ID', { changes: { stable: '<tr><td>IMDb:</td><td>tt999900002</td></tr>' } }, 'source-stable-id-conflict'],
+  ['Person IDs', { data: movie({ '@type': 'Person', name: alternateHeading }) }, 'director-alias-unestablished'],
+  ['another Movie URL', { data: movie({ name: alternateHeading, url: CARD + '-other' }) }, 'director-alias-unestablished'],
+  ['nested Movie', { data: { '@context': 'https://schema.org', '@type': 'WebPage', recommendation: movie({ name: alternateHeading }) } }, 'director-alias-unestablished'],
+  ['unknown selected IDs', { selected: { ...film, imdbId: null, tmdbId: null } }, 'director-alias-unestablished'],
+  ['unknown selected namespace', { data: movie({ name: alternateHeading, sameAs: ['https://www.themoviedb.org/movie/' + film.tmdbId] }), selected: { ...film, tmdbId: null } }, 'director-alias-unestablished'],
+  ['missing IDs', { data: movie({ name: alternateHeading, sameAs: undefined }) }, 'director-alias-unestablished'],
+  ['labelled-only matching ID', { data: movie({ name: alternateHeading, sameAs: undefined }), changes: { stable: '<tr><td>IMDb:</td><td>' + film.imdbId + '</td></tr>' } }, 'director-alias-unestablished'],
+  ['unrelated original', { changes: { original: 'Another original' } }, 'source-title-conflict'],
+  ['known alias instead of actual original', { changes: { original: 'Known alternate' }, selected: { ...film, titleAliases: ['Known alternate'] } }, 'source-title-conflict'],
+  ['wrong primary year despite matching ID/datePublished', { data: movie({ name: alternateHeading, datePublished: '2001-01-01' }), changes: { year: 2002 }, selected: { ...film, identityContext: { tmdbId: film.tmdbId, releaseEvidence: [{ year: 2002, date: '2002-01-01', type: 1, country: 'US' }] } } }, 'source-year-conflict-unknown-translation'],
+  ['missing selected year', { selected: { ...film, year: null } }, 'selected-year-missing'],
+  ['canonical conflict', { changes: { url: CARD + '-other' } }, 'source-canonical-conflict'],
+  ['duplicate canonical', { transform: html => html.replace('</head>', '<link rel="canonical" href="' + CARD + '"></head>') }, 'source-canonical-ambiguous'],
+  ['duplicate H1', { transform: html => html.replace('</h1>', '</h1><h1>' + alternateHeading + ' (2001)</h1>') }, 'source-identity-structure-incomplete'],
+  ['duplicate agreeing original H2', { transform: html => html.replace('</h2>', '</h2><h2>' + film.originalTitle + '</h2>') }, 'source-original-title-scope-unestablished'],
+  ['competing original H2', { transform: html => html.replace('</h2>', '</h2><h2>Another original</h2>') }, 'source-original-title-scope-unestablished'],
+  ['two owned Movies', { data: [movie({ name: alternateHeading }), movie({ name: alternateHeading })] }, 'source-identity-structure-incomplete'],
+  ['unsupported semantic context', { data: movie({ name: alternateHeading, '@context': { '@vocab': 'https://schema.org/' } }) }, 'source-identity-structure-incomplete'],
+  ['unowned semantic name', { data: movie({ name: 'Another Movie' }) }, 'source-identity-structure-incomplete'],
+  ['malformed optional JSON', { changes: { extraScripts: script('{"@type":"Organization",invalid') } }, 'director-alias-unestablished'],
+  ['duplicate JSON authority', { changes: { extraScripts: script('{"@type":"Organization","url":"one","url":"two"}') } }, 'source-identity-structure-incomplete'],
+  ['malformed known-ID URL', { data: movie({ name: alternateHeading, sameAs: ['https://www.imdb.com/title/' + film.imdbId + '/?private=DO_NOT_PUBLISH'] }) }, 'malformed-source-stable-id'],
+  ['non-string sameAs', { data: movie({ name: alternateHeading, sameAs: { '@id': 'https://www.imdb.com/title/' + film.imdbId + '/' } }) }, 'malformed-source-stable-id'],
+  ['new sequel number', { data: movie({ name: alternateHeading + ' 2' }), changes: { title: alternateHeading + ' 2' } }, 'source-title-conflict'],
+  ['new Roman part', { data: movie({ name: alternateHeading + ' II' }), changes: { title: alternateHeading + ' II' } }, 'source-title-conflict'],
+  ['mixed-script heading', { data: movie({ name: 'Інший Authored переклад' }), changes: { title: 'Інший Authored переклад' } }, 'source-title-conflict'],
+];
+for (const [description, { data = movie({ name: alternateHeading }), changes, selected = film, transform = value => value }, reason] of alternateFailures) {
+  test(`owned-ID alternate-heading route withholds ${description}`, async () => {
+    const html = transform(alternateSource(data, changes));
+    const checked = alternateIdentity(html, selected);
+    assert.notEqual(checked.status, 'matched'); assert.equal(checked.reason, reason);
+    let calls = 0;
+    const fetched = await fetchAssistedKinobaza(CARD, selected, async () => {
+      calls++; return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    }, { directorAliasLookup: noCrosswalk });
+    assert.equal(calls, 1, 'the authored card is read once without a retry');
+    assert.notEqual(fetched.identity.status, 'matched'); assert.deepEqual(fetched.candidates, []);
+    assert.equal(fetched.localization, undefined, 'a rejected identity cannot donate language blocks');
+    assert.doesNotMatch(JSON.stringify(safeIdentityDiagnostic(checked.diagnostics)), /DO_NOT_PUBLISH/);
+  });
+}
+
+test('alternate-heading owned-ID proof still refuses ambiguous director fields even alongside a matching labelled ID', () => {
+  for (const stable of ['', '<tr><td>IMDb:</td><td>' + film.imdbId + '</td></tr>']) {
+    for (const changes of [
+      { stable: stable + '<tr><td>Режисер:</td><td>Another authored director</td></tr>' },
+      { stable, director: 'First person, Second person' },
+      { stable, director: '<a href="/persons/authored-one">One</a>, unscoped additional person' },
+    ]) {
+      const result = alternateIdentity(alternateSource(undefined, changes));
+      assert.equal(result.status, 'unresolved'); assert.equal(result.reason, 'director-scope-unestablished');
+    }
+  }
+});
+
+test('a remembered linked-person conflict vetoes alternate-heading film proof without a new profile request', async () => {
+  const pointer = { sourceURL: 'https://kinobazaua.com/persons/authored-director', sourceAlias: 'Unknown authored spelling' };
+  const html = alternateSource(undefined, { director: '<a href="' + pointer.sourceURL + '">' + pointer.sourceAlias + '</a>' });
+  const directorConflictLookup = observed => { assert.deepEqual(observed, pointer); return true; };
+  const checked = alternateIdentity(html, film, { directorConflictLookup });
+  assert.equal(checked.status, 'unresolved'); assert.equal(checked.reason, 'director-known-person-conflict');
+  let requests = 0, personRequests = 0;
+  const fetched = await fetchAssistedKinobaza(CARD, film, async () => {
+    requests++; return new Response(html, { headers: { 'content-type': 'text/html' } });
+  }, { directorAliasLookup: noCrosswalk, directorConflictLookup, verifyDirector: async () => { personRequests++; } });
+  assert.equal(requests, 1); assert.equal(personRequests, 0);
+  assert.deepEqual(fetched.candidates, []); assert.equal(fetched.localization, undefined);
+});
+
+test('alternate-heading identity unlocks only the same authored source language/link rows through presentation and exact preview', async () => {
+  const selected = { ...film, id: 'authored-alternate-heading' };
+  const megogoURL = 'https://megogo.net/ua/view/999900001-authored.html?exact=%2f&x=1#Keep';
+  const netflixURL = 'https://www.netflix.com/title/999900002?exact=%2F&x=1#Keep';
+  const blocks = paragraphBlock('megogo', '(укр. аудіо [5.1])', megogoURL.replaceAll('&', '&amp;')) +
+    netflixCatalogueBlock({ href: netflixURL.replaceAll('&', '&amp;'), caption: '(укр. субтитри)' });
+  const html = alternateSource(undefined, { blocks }).replace(/<div id="availabilityAccordion">[\s\S]*<\/body>/,
+    '<div id="availabilityAccordion"></div></body>');
+  let requests = 0, personRequests = 0;
+  const fetched = await fetchAssistedKinobaza(CARD, selected, async (url, init) => {
+    requests++; assert.equal(url, CARD); assert.equal(init.method, 'GET'); assert.equal(init.redirect, 'manual');
+    return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }, { directorAliasLookup: noCrosswalk, verifyDirector: async () => { personRequests++; } });
+  assertAlternate(fetched.identity); assert.equal(requests, 1); assert.equal(personRequests, 0);
+  assert.equal(fetched.localization.blocks.length, 2);
+  const discovery = composeDiscovery(selected, { tmdb: { result: null }, motn: { result: null }, kinobaza: { result: fetched } });
+  const shown = presentMediaGroups(discovery.rows, { filmId: selected.id });
+  assert.deepEqual(shown.map(info => info.group.key).sort(), ['megogo', 'netflix']);
+  for (const [key, href, audio, subtitles] of [['megogo', megogoURL, '+', '?'], ['netflix', netflixURL, '?', '+']]) {
+    const info = shown.find(candidate => candidate.group.key === key);
+    assert.equal(info.comparison.audio.symbol, audio); assert.equal(info.comparison.subtitles.symbol, subtitles);
+    assert.equal(info.comparison.availability.symbol, '◐', 'language claims do not become independently verified availability');
+    const choices = linkChoicesFor(info); assert.equal(choices.length, 1); assert.equal(choices[0].href, href);
+    const form = { recommended_medium: 'DVD', purchase_url: 'https://manual.example.invalid/original' };
+    const before = { ...form }, preview = makePreview(info.transferRow, form);
+    assert.equal(preview.after.purchase_url, href); assert.deepEqual(form, before);
+    assert.deepEqual(applyPreview(preview, form), { recommended_medium: key === 'megogo' ? 'Megogo' : 'Netflix', purchase_url: href });
+    assert.deepEqual(form, before, 'the authored preview/apply path does not perform Save or write the form');
   }
 });
 

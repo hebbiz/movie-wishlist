@@ -84,11 +84,40 @@ for (const [description, options] of [
 for (const [expected, heading, original] of [
   ['Гладіатор II', 'Гладіатор ІІ', 'Gladiator II'],
   ['Конг', 'Конґ', 'Kong'],
-  ['Відомий переклад', 'Інший переклад', 'Authored original'],
 ]) test(`weak title bridge still requires director proof despite owned ID: ${expected}`, () => {
   const selected = { ...film, identityTitle: expected, originalTitle: original, titleAliases: [expected, original] };
   const result = inspect({ title: heading, original, semantic: movie({ name: heading }) }, selected);
   assert.equal(result.status, 'unresolved'); assert.equal(result.reason, 'director-scope-unestablished');
+});
+
+test('owned original/year proof accepts an alternate Cyrillic heading with one clean linked director group', () => {
+  const heading = 'Інший переклад';
+  const selected = { ...film, identityTitle: 'Відомий переклад', titleAliases: ['Відомий переклад', film.originalTitle] };
+  const result = inspect({ title: heading, semantic: movie({ name: heading }), plural: true }, selected);
+  assert.equal(result.status, 'matched'); assert.equal(result.reason, 'explicit-owned-id-original-year-translation-match');
+  assert.equal(result.diagnostics.strategy, 'owned-id-original-year-translation');
+  assert.equal(result.observed.directorCount, 3, 'every explicitly linked director remains observed');
+  assert.equal(result.diagnostics.comparisons.headingAliasMatch, false);
+  assert.equal(result.diagnostics.comparisons.originalAliasMatch, true);
+  assert.equal(result.diagnostics.comparisons.directorAliasMatch, false, 'film proof is not a group alias proof');
+  for (const gate of ['director-presence', 'director-scope', 'director-alias']) assert.equal(result.diagnostics.gates[gate], 'not-evaluated');
+  assert.equal(result.directorAliasEvidence, undefined);
+});
+
+test('alternate-heading owned-ID proof retains refusal of ambiguous director groups with or without a labelled matching ID', () => {
+  const heading = 'Інший переклад';
+  const selected = { ...film, identityTitle: 'Відомий переклад', titleAliases: ['Відомий переклад', film.originalTitle] };
+  for (const stable of ['', '<tr><td>IMDb:</td><td>' + film.imdbId + '</td></tr>']) for (const options of [
+    { stable: stable + '<tr><td>Режисер:</td><td>' + member('other', 'Another source person') + '</td></tr>' },
+    { stable, director: 'Source One, Source Two, Source Three' },
+    { stable, director: group + ' Additional unscoped person' },
+    { stable, director: member('one', 'Source One') + ', ' + member('one', 'Other Source Name') },
+    { stable, director: member('one', 'Source One') + ', <a href="https://example.invalid/person/source-two">Source Two</a>' },
+  ]) {
+    const result = inspect({ ...options, title: heading, semantic: movie({ name: heading }) }, selected);
+    assert.equal(result.status, 'unresolved'); assert.equal(result.reason, 'director-scope-unestablished');
+    assert.equal(result.diagnostics.failedGate, 'director-scope');
+  }
 });
 
 for (const [description, options] of [

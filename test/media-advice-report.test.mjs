@@ -276,6 +276,34 @@ test('same-ID/title/year report recognizes the cascade route without claiming th
   assert.doesNotMatch(report,/Unconfirmed authored spelling|Authored director|https?:|tt999900001/);
 });
 
+test('owned-ID original/year translation route survives the copied report without source facts or fabricated director proof', async () => {
+  const localizedTitle = 'Інша авторська назва';
+  const semantic = { '@context': 'https://schema.org', '@type': 'Movie', '@id': CARD + '#movie', url: CARD,
+    name: localizedTitle, sameAs: ['https://www.imdb.com/title/' + cascadeFilm.imdbId + '/'] };
+  const html = markup({ title: localizedTitle, director: 'Unconfirmed authored spelling' }).replace('</head>',
+    '<script type="application/ld+json">' + JSON.stringify(semantic) + '</script></head>');
+  const identity = await authoredCascadeIdentity({ html });
+  assert.equal(identity.status, 'matched'); assert.equal(identity.reason, 'explicit-owned-id-original-year-translation-match');
+  const result = { rows: [], resolver: { cards: [{ ...reportCard(identity), sourceURL: CARD, rawHTML: 'PRIVATE_HTML',
+    diagnostics: { ...identity.diagnostics, sourceURL: CARD, personId: 'PRIVATE_PERSON', raw: 'PRIVATE_BODY' } }] } };
+  const before = JSON.stringify(result), report = safeMediaReport(result);
+  assert.match(report, /Card: matched; reason explicit-owned-id-original-year-translation-match; gate none-or-unknown/);
+  assert.match(report, /Identity route owned-id-original-year-translation; years \{"selected":2001,"source":2001,"delta":0\}/);
+  for (const [flag, value] of [['headingAliasMatch', false], ['originalAliasMatch', true], ['stableIdMatch', true], ['stableIdConflict', false], ['directorAliasMatch', false]]) {
+    assert.ok(report.includes(`"${flag}":${value}`));
+  }
+  for (const gate of ['heading-alias', 'director-presence', 'director-scope', 'director-alias']) {
+    assert.ok(report.includes(`"${gate}":"not-evaluated"`));
+    assert.ok(!report.includes(`"${gate}":"pass"`));
+  }
+  assert.match(report, /Movie\.sameAs: \{"status":"available","reason":"owned-movie-sameas"/);
+  assert.doesNotMatch(report, /PRIVATE|https?:|Unconfirmed authored spelling|Authored director|Authored original|rawHTML|sourceURL|personId/);
+  assert.equal(report.includes(localizedTitle), false); assert.equal(report.includes(cascadeFilm.imdbId), false);
+  assert.equal(JSON.stringify(result), before, 'copying diagnostics cannot mutate source identity or rows');
+  const ordinary = productMediaResult(result, { mykola_media_advice: true, mykola_media_advice_diagnostics: false });
+  assert.doesNotMatch(JSON.stringify(ordinary), /resolver|strategy|gates|stableId|director|PRIVATE|owned-id-original-year-translation/);
+});
+
 test('different-year confirmation reports numeric selected/source/delta and actual director checks separately',async()=>{
   for(const [selected,source,delta] of [[2008,2006,-2],[2006,2008,2]]){
     const identity=await authoredCascadeIdentity({film:{...cascadeFilm,year:selected},html:markup({year:source,stable:`<tr><td>TMDb:</td><td>${IDS[0]}</td></tr>`})});

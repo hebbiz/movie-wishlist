@@ -50,8 +50,8 @@ function directorFieldPeople(field) {
 }
 
 // A visibly localized heading can be unestablished without contradicting an
-// exact original title. This is only permission to check year/person evidence,
-// never alphabet folding, a fuzzy title match or a film-ID bypass.
+// exact original title. This only admits independent original/year and owned-ID
+// or person evidence; it is not alphabet folding, fuzzy title proof or an ID bypass.
 function unknownTranslationHeading(heading, film) {
   if (typeof heading !== 'string' || heading.length > 500 || !normalize(film.originalTitle)) return false;
   const clean = value => value.normalize('NFC').replace(/\s+/gu, ' ').trim();
@@ -98,7 +98,8 @@ export function assistedIdentity(all, film, sourceURL, { onIdentityDiagnostic, d
     const directorAliases = new Set(directorNames.map(normalize).filter(Boolean));
     const expected = selectedIDs(film), sourceYear = parsed ? year(Number(parsed[2])) : null, selectedYear = year(film.year);
     const stableMatch = stable.some(s => s.filmScope && s.id && expected[s.namespace] === s.id);
-    const directorBypassed = status === 'matched' && reason === 'explicit-stable-title-year-match';
+    const ownedTranslation = reason === 'explicit-owned-id-original-year-translation-match';
+    const directorBypassed = status === 'matched' && (reason === 'explicit-stable-title-year-match' || ownedTranslation);
     const diagnostics = { failedGate, counts, comparisons: {
       canonicalMatch: canonicals.length === 1 ? canonicals[0] === sourceURL : null,
       stableIdMatch: stableMatch,
@@ -107,7 +108,7 @@ export function assistedIdentity(all, film, sourceURL, { onIdentityDiagnostic, d
       originalAliasMatch: originals.length === 1 ? headingMatch === 'ukrainian-g' ? Boolean(normalize(film.originalTitle)) && normalize(originals[0]) === normalize(film.originalTitle) : aliases.has(normalize(originals[0])) : null,
       yearEqual: parsed && film.year ? Number(parsed[2]) === film.year : null,
       directorAliasMatch: directors.size && directorAliases.size ? [...directors].every(d => directorAliases.has(normalize(d))) : null },
-      strategy: translation && (reason === 'explicit-original-year-director-translation-match' || reason === 'director-alias-unestablished') ? 'original-year-director-translation' : status !== 'matched' ? null : headingMatch === 'ukrainian-g' ? 'title-ukrainian-g-year-director' : headingMatch === 'terminal-roman-i' ? 'title-terminal-roman-year-director' : directorBypassed ? 'stable-id-title-year' : stableMatch ? 'stable-id-title-director-year-variance' : sourceYear !== selectedYear ? 'title-release-year-director' : 'title-year-director',
+      strategy: ownedTranslation ? 'owned-id-original-year-translation' : translation && (reason === 'explicit-original-year-director-translation-match' || reason === 'director-alias-unestablished') ? 'original-year-director-translation' : status !== 'matched' ? null : headingMatch === 'ukrainian-g' ? 'title-ukrainian-g-year-director' : headingMatch === 'terminal-roman-i' ? 'title-terminal-roman-year-director' : directorBypassed ? 'stable-id-title-year' : stableMatch ? 'stable-id-title-director-year-variance' : sourceYear !== selectedYear ? 'title-release-year-director' : 'title-year-director',
       years: { selected: selectedYear, source: sourceYear, delta: selectedYear !== null && sourceYear !== null ? sourceYear - selectedYear : null },
       movieSameAs: { status: semantic.status, reason: semantic.reason, movieCount: semantic.movieCount,
         idCount: semantic.records.length, datePublished: semantic.datePublished, yearAuthority: 'none' },
@@ -269,16 +270,22 @@ export function assistedIdentity(all, film, sourceURL, { onIdentityDiagnostic, d
   // Multiple credited people are not multiple competing film identities. Keep
   // genuine field ambiguity blocked, but let the existing strong exact
   // ID/title/year route ignore director cardinality, as it ignores spelling.
-  // No-ID, differing-year and weaker-title routes still need the unchanged
+  // No-ID, differing-year and remaining weaker-title routes need the unchanged
   // single-person proof below. The labelled-ID contract is left unchanged.
   const semanticMatch = stable.some(s => s.provenance === 'jsonld-owned-movie-sameas' && s.filmScope && expected[s.namespace] && s.id === expected[s.namespace]);
   const labelledMatch = stable.some(s => s.provenance !== 'jsonld-owned-movie-sameas' && s.filmScope && expected[s.namespace] && s.id === expected[s.namespace]);
+  // A different localized name is not a contradiction when the one owned
+  // Movie supplies a matching same-system ID and the independent, bounded
+  // original title and primary year both agree. Labels alone, incomplete JSON
+  // and Roman/glyph similarities do not gain this director-independent route.
+  const ownedTranslationMatch = translation && semantic.status === 'available' && semanticMatch && Number(heading[2]) === film.year;
+  if (ownedTranslationMatch && (directorFields > 1 || ambiguousDirectorField || opaqueDirectorGroup)) return outcome('unresolved', 'director-scope-unestablished');
   if (semanticMatch && !labelledMatch && (directorFields > 1 || ambiguousDirectorField ||
       headingMatch === 'exact' && Number(heading[2]) === film.year && opaqueDirectorGroup)) return outcome('unresolved', 'director-scope-unestablished');
   // Only a trusted server verifier can remember a *proven* person-ID/birthday
   // conflict. Its exact person/profile/alias key is checked without I/O; mere
   // spelling differences, parse errors and prior failures are not conflicts.
-  if (semanticMatch && headingMatch === 'exact' && Number(heading[2]) === film.year && typeof directorConflictLookup === 'function') {
+  if (semanticMatch && (headingMatch === 'exact' || ownedTranslationMatch) && Number(heading[2]) === film.year && typeof directorConflictLookup === 'function') {
     const pointers = directorPointers.length ? directorPointers : [linkedDirectorProfile(all)].filter(Boolean);
     let knownConflict = false;
     for (const pointer of pointers) { try { if (directorConflictLookup(pointer) === true) knownConflict = true; } catch {} }
@@ -288,6 +295,7 @@ export function assistedIdentity(all, film, sourceURL, { onIdentityDiagnostic, d
   // stronger route than name spelling. Canonical, title/original scope, malformed
   // IDs and all proven ID conflicts have already been checked above.
   if (headingMatch === 'exact' && stableMatch && Number(heading[2]) === film.year) return outcome('matched', 'explicit-stable-title-year-match');
+  if (ownedTranslationMatch) return outcome('matched', 'explicit-owned-id-original-year-translation-match');
   const directorAliases = new Set(directorNames.map(normalize).filter(Boolean));
   if (!directors.size || !directorAliases.size) return outcome('unresolved', 'source-or-selected-director-missing');
   // Flat aliases do not establish a multi-person group. Do not split source
